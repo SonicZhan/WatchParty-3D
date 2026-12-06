@@ -266,6 +266,7 @@
       beam.scale.setScalar(0);
       beam.renderOrder = 6;
       beam.frustumCulled = false;
+      beam.raycast = () => {};
       emitter.add(beam);
 
       const forwardQuat = new THREE.Quaternion();

@@ -5,7 +5,8 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 
 const THREE = createRequire(import.meta.url)('../vendor/three.min.js');
-const page = {window:{}, THREE, performance, document:{createElement:()=>({getContext:()=>({fillText(){},fillRect(){}})})}};
+const canvasCtx = new Proxy({}, { get: (_, k) => k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {} });
+const page = {window:{}, THREE, performance, document:{createElement:()=>({getContext:()=>canvasCtx})}};
 for (const name of ['auditorium.js','lounge.js','pings.js'])
   vm.runInNewContext(readFileSync(new URL('../'+name,import.meta.url),'utf8'),page);
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45,1,0.01,85);

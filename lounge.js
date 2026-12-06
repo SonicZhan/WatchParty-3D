@@ -35,7 +35,6 @@ function buildLounge(scene) {
   const brass = standard(0xc3a374, 0.30, { metalness: 0.82 });
   const brushedSteel = standard(0xaeb3be, 0.28, { metalness: 0.85 });
   const plaqueBack = standard(0x201c1c, 0.42, { metalness: 0.48 });
-  const backShell = physical(0x1a181e, 0.42, { metalness: 0.16, clearcoat: 0.28, clearcoatRoughness: 0.36 });
   const boothGlass = physical(0x10141c, 0.08, {
     metalness: 0.12, reflectivity: 0.95, clearcoat: 1.0, clearcoatRoughness: 0.06
   });
@@ -589,6 +588,7 @@ function buildLounge(scene) {
   projectorBeam.lookAt(beamEnd);
   projectorBeam.renderOrder = 5;
   projectorBeam.frustumCulled = false;
+  projectorBeam.raycast = () => {};
   room.add(projectorBeam);
 
   // GPU-driven airborne cinema dust motes (concentrated along the projector beam & mid-hall air).
@@ -681,6 +681,7 @@ function buildLounge(scene) {
   dustMotes.name = 'Cinema dust motes';
   dustMotes.renderOrder = 6;
   dustMotes.frustumCulled = false;
+  dustMotes.raycast = () => {};
   room.add(dustMotes);
 
   // Stage apron & side stairs.

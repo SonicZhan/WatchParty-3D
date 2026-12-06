@@ -11,7 +11,7 @@ test('the room channel drives direct playback without tab capture and stale play
   const window = new EventTarget();
   window.cinemaRoomChannel = 'huya';
   let loads=0, src;
-  const frame = {dataset:{src:'huya-source.html'},contentWindow:{postMessage(){}},
+  const frame = {dataset:{src:'huya-source.html'},contentWindow:{postMessage(){}},addEventListener(){},
     get src(){return src;},set src(value){loads++;src=value;}};
   const create = runInNewContext(script+'\ncreateWatchControls',{
     window,location,URL,document:{getElementById:id=>controls.get(id),baseURI:location.href},setTimeout:()=>{}

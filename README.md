@@ -1,4 +1,4 @@
-# watchparty-3d
+# WatchParty-3D
 
 > 沉浸式网页 3D 多人电竞观赛影厅，支持持票选座、空间语音、弹幕与手电筒/灯牌/望远镜等互动道具。
 >
@@ -21,7 +21,7 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with no frontend
 - **趣味观赛道具 / Interactive Spectator Props**：
   - **应援灯牌 & 自定义画板**：举牌时本地动态点光源实时照亮本人与邻座；
   - **手电筒（左键开关）**：真实 `SpotLight` + 体积光锥，全房可见光束与照亮区域；
-  - **望远镜（按住左键）**：平滑变焦至 `FOV 21°` 并带双手举镜同步动作；
+  - **望远镜（第一人称按住左键）**：平滑变焦至 `FOV 21°` 并带双手举镜同步动作；
   - **饰品装备**：礼帽、鸭舌帽、墨镜及战队专属纸质门票。
 
 ## 快捷按键 / Controls
@@ -36,7 +36,7 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with no frontend
 | `Enter` | 打开房间聊天 / Room Chat |
 | `B` | 打开影厅座位图 / Seat Map |
 | `V` / `H` | 切换视角 / 欢呼 / Camera & Cheer |
-| 鼠标左键 / `LMB` | 使用手持道具（手电筒开关、望远镜变焦、举牌/看票） |
+| 鼠标左键 / `LMB` | 使用手持道具（手电筒开关、第一人称望远镜变焦、举牌/看票） |
 
 ## 快速启动 / Quick Start
 
@@ -58,12 +58,45 @@ node server/room.mjs
 ## 测试 / Tests
 
 ```bash
-node --test server/huya-live.test.mjs server/room.test.mjs server/room-admin.test.mjs server/voice-spatial.test.mjs server/huya-danmu.test.mjs server/seat-sight.test.mjs server/seat-physics.test.mjs
+node --test server/huya-live.test.mjs server/room.test.mjs server/room-admin.test.mjs server/voice-spatial.test.mjs server/huya-danmu.test.mjs server/seat-sight.test.mjs server/seat-physics.test.mjs server/surface-pings.test.mjs server/watch-channels.test.mjs server/prop-network.test.mjs server/room-chat.test.mjs
 ```
 
-## 素材与第三方许可 / Credits & Licenses
+---
 
-第三方库、模型纹理、队徽素材及弹幕/降噪模块许可均保留在各自目录的说明与许可文件中：
-- `assets/cinema/README.md`、`assets/gear/README.md`、`assets/tickets/README.md`
-- `vendor/`
-- `server/HUYA-DANMU-LICENSE.txt`、`server/BILI-DANMU-LICENSE.txt`
+## 开源技术与素材来源 / Open-Source Credits & Licenses
+
+本项目使用了以下开源库、工具与开放许可素材，对应完整许可证文本均保留在仓库相应目录中：
+
+| 模块 / Module | 来源与作者 / Source & Author | 协议 / License | 仓库内许可文件 / License File |
+|---|---|---|---|
+| **3D 渲染引擎** | [Three.js](https://threejs.org/) (`three.min.js`) | MIT | `vendor/three.LICENSE` |
+| **HLS 直播播放** | [hls.js](https://github.com/video-dev/hls.js) (`hls-1.6.13.min.js`) | Apache-2.0 | `vendor/HLS-LICENSE.txt` |
+| **FLV 直播播放** | [flv.js](https://github.com/bilibili/flv.js) (`flv-1.6.2.min.js`) | Apache-2.0 | `vendor/FLV-LICENSE.txt` |
+| **UI 动效库** | [Anime.js](https://animejs.com/) (`anime-waapi-4.5.0.js`, Julian Garnier) | MIT | `vendor/ANIMEJS-LICENSE.md` |
+| **WebSocket 服务端** | [ws](https://github.com/websockets/ws) (`server/package.json`) | MIT | npm dependency |
+| **语音降噪核心** | [RNNoise](https://gitlab.xiph.org/xiph/rnnoise) (Mozilla / Jean-Marc Valin / Xiph.Org) | BSD-3-Clause | `vendor/noise/RNNOISE-LICENSE.txt` |
+| **RNNoise WASM 构建** | [@shiguredo/rnnoise-wasm](https://github.com/shiguredo/rnnoise-wasm) (`rnnoise.wasm`) | Apache-2.0 | `vendor/noise/SHIGUREDO-LICENSE.txt` |
+| **降噪 AudioWorklet 封装** | `workletProcessor.js` (翠 / green) | MIT | `vendor/noise/LICENSE` |
+| **虎牙直播弹幕协议适配** | 改编自 [junlive](https://github.com/junjunni) (峻峻尼 / junjunni) | MIT | `server/HUYA-DANMU-LICENSE.txt` |
+| **B 站直播弹幕与打包依赖** | `bilibili-live-danmaku`、`@floating-live/cookies`、`protobufjs`、`pako`、`long`、`md5` 等 | MIT / BSD-3-Clause / Apache-2.0 / Zlib | `server/BILI-DANMU-LICENSE.txt` |
+| **UI 按钮与滑块控件** | [Uiverse](https://uiverse.io/) (`Voxybuns/lucky-fireant-71`、`satisshTechie/sharp-hound-14`) | MIT | `vendor/uiverse/LICENSE`, `vendor/uiverse/README.md` |
+| **手电筒体积光锥着色器思路** | 参考 `threex.volumetricspotlight` / John Chapman Volumetric Spotlight | MIT | `spectator-props.js` |
+| **影厅 PBR 织物与木纹贴图** | [ambientCG](https://ambientcg.com/) (`Fabric 026`、`Fabric 028`、`Wood 028`, Lennart Demes) | CC0 1.0 | `assets/cinema/README.md` |
+| **角色饰品 3D 模型** | [Poly Pizza](https://poly.pizza/) (`Top hat` by Poly by Google; `Glasses` by iPoly3D) | CC BY 3.0 / CC0 1.0 | `assets/gear/README.md` |
+
+---
+
+## 第三方素材声明与免责说明 / Third-Party Assets & Copyright Notice
+
+> **重要声明：以下非开源素材均未获得版权方或商标权利人官方授权，仅用于个人非商业学习与技术演示。**
+>
+> **Important Notice: The third-party game assets and team marks listed below are NOT officially licensed or authorized by their respective rights holders and are included solely for personal, non-commercial study and demonstration.**
+
+1. **角色 3D 模型与贴图（`assets/cinema/semibot.bin`、`assets/cinema/semibot-*.png`）**
+   - 来源于 **semiwork** 开发的商业游戏 **R.E.P.O.**（详见 `assets/cinema/README.md`）。该部分资产**不属于**上述 CC0 或开源许可范围，版权完全归 **semiwork** 所有。
+   - **下架承诺**：如版权方（semiwork）或相关权利人对本项目使用该模型存在任何异议或提出下架要求，作者将在收到通知后**立即删除相关资产并替换为原创模型**。
+   - *The Semibot character mesh and textures originate from the game **R.E.P.O.** by **semiwork** and remain the exclusive property of semiwork (outside any CC0/OSS license). If semiwork or any rights holder objects or requests removal, these assets will be immediately taken down and replaced with original models.*
+2. **电竞战队队徽与赛事贴纸（`assets/tickets/*.png`）**
+   - 所有战队徽标与纪念贴纸的商标及著作权归各自电竞俱乐部与权利人（含 Valve 等）所有（来源清单见 `assets/tickets/README.md`），本项目未声称获得任何授权。如权利人要求移除，将第一时间删除。
+3. **直播源与弹幕接口适配（`server/huya-*`、`server/bili-*`、`server/douyu-*`、`server/pgl-*`）**
+   - 仅用于个人技术研究与学习交流，与虎牙、Bilibili、斗鱼、YouTube/PGL 等平台无任何官方合作、隶属或背书关系。请遵守各平台服务条款与当地法律法规。

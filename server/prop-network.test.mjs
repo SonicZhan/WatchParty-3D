@@ -86,4 +86,26 @@ test('real peers share board designs while legacy sword attacks are ignored', {t
   const board=(await b.next('state',e=>e.id===a.id)).state;
   assert.equal(board.item,'artboard');
   assert.equal(board.raised,true);
+  // Flashlight toggle syncs to existing peers and late joiners.
+  await delay(80);
+  a.send({type:'state',state:{...pose,item:'flashlight',raised:true}});
+  const flashOn=(await b.next('state',e=>e.id===a.id && e.state.item==='flashlight')).state;
+  assert.equal(flashOn.raised,true);
+  const ePeer=await join('Eve');
+  const flashSnap=ePeer.hello.peers.find(peer=>peer.id===a.id).state;
+  assert.equal(flashSnap.item,'flashlight');
+  assert.equal(flashSnap.raised,true);
+  await delay(80);
+  a.send({type:'state',state:{...pose,item:'flashlight',raised:false}});
+  const flashOff=(await b.next('state',e=>e.id===a.id && e.state.item==='flashlight' && !e.state.raised)).state;
+  assert.equal(flashOff.raised,false);
+  // Binoculars lift pose syncs to existing peers.
+  await delay(80);
+  a.send({type:'state',state:{...pose,item:'binoculars',raised:true}});
+  const binoUp=(await b.next('state',e=>e.id===a.id && e.state.item==='binoculars')).state;
+  assert.equal(binoUp.raised,true);
+  await delay(80);
+  a.send({type:'state',state:{...pose,item:'binoculars',raised:false}});
+  const binoDown=(await b.next('state',e=>e.id===a.id && e.state.item==='binoculars' && !e.state.raised)).state;
+  assert.equal(binoDown.raised,false);
 });

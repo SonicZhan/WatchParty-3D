@@ -703,7 +703,7 @@
     }
     // Each seat uses the same viewing angle: the front row naturally sees a larger picture.
     const baseFov = firstPerson ? 79 : seatEye ? 73 : view === 'wide' ? (narrow ? 85 : 65) : view === 'neighbor' ? 88 : 45;
-    const canZoom = firstPerson || seatEye || view === 'follow';
+    const canZoom = firstPerson || seatEye;
     const wantedFov = canZoom ? lerp(baseFov, 21, binoZoom) : baseFov;
     if (Math.abs(wantedFov - camera.fov) > 0.02) {
       camera.fov = snap ? wantedFov : lerp(camera.fov, wantedFov, ease(13, dt));
@@ -1199,7 +1199,7 @@
       return;
     }
     if (item === 'binoculars') {
-      if (e.button === 0) propRaised = 'binoculars';
+      if (e.button === 0 && (view === 'first' || (view === 'follow' && phase === 'sit'))) propRaised = 'binoculars';
       return;
     }
     if (item !== 'ticket') return;
@@ -1328,7 +1328,9 @@
     const sightYaw = view === 'first' ? firstYaw + keyboardGlance : Math.atan2(gazeDirection.x, gazeDirection.z);
     const sightPitch = view === 'first' ? firstPitch : Math.asin(clamp(gazeDirection.y, -1, 1));
     const gazeAngle = shortest(yaw + headTurn, sightYaw);
-    const usingBino = item === 'binoculars' && propRaised === 'binoculars' && !focused && !document.querySelector('dialog[open]');
+    const inFirstPerson = view === 'first' || (view === 'follow' && phase === 'sit');
+    if (!inFirstPerson && propRaised === 'binoculars') propRaised = false;
+    const usingBino = item === 'binoculars' && propRaised === 'binoculars' && inFirstPerson && !focused && !document.querySelector('dialog[open]');
     binoZoom = lerp(binoZoom, Number(usingBino), ease(14, dt));
     const pose = {
         item: item === 'ticket' ? '' : item,

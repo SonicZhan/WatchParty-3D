@@ -152,11 +152,14 @@
           button.tabIndex = active ? 0 : -1;
         }
         const hasItem = Boolean(item);
-        const hasIcon = hasItem && modelIcons.has(item);
+        const iconUrl = hasItem && modelIcons.has(item) ? 'url("' + modelIcons.get(item) + '")' : '';
         stamp.textContent = hasItem ? '' : kind ? equipment[kind] : '';
         stamp.dataset.item = item || '';
         stamp.dataset.modelIcon = String(hasItem);
-        stamp.style.backgroundImage = hasIcon ? 'url("' + modelIcons.get(item) + '")' : '';
+        if (stamp._iconUrl !== iconUrl) {
+          stamp._iconUrl = iconUrl;
+          stamp.style.backgroundImage = iconUrl;
+        }
         stamp.hidden = !item && !kind;
         button.dataset.occupied = String(Boolean(item));
         const position = kind ? equipment[kind] + '装备格' : slot < HOTBAR_SIZE
@@ -315,8 +318,23 @@
 
   function select(slot) {
     if (slot === selected) return;
+    const prev = selected;
     selected = slot;
-    renderSlots();
+    // Ultra-fast O(1) hotbar highlight update so 1000Hz mouse wheel spins never stall the main thread.
+    for (const idx of [0, 1]) {
+      const group = groups[idx];
+      if (!group) continue;
+      for (const s of [prev, selected]) {
+        const entry = group.slots[s];
+        if (!entry) continue;
+        const active = s === selected;
+        entry.button.classList.toggle('item-slot-selected', active);
+        if (!group.interactive) {
+          entry.button.setAttribute('aria-pressed', String(active));
+          entry.button.tabIndex = active ? 0 : -1;
+        }
+      }
+    }
     emitChange();
   }
 
@@ -813,26 +831,40 @@
     } else select(slot);
   }, true);
 
-  stage.addEventListener('wheel', event => {
-    if (!enabled || !event.deltaY || event.ctrlKey || stage.classList.contains('focused') || document.querySelector('dialog[open]')) return;
-    if (!event.target.closest?.('#game, #inventory-hud') && document.pointerLockElement !== canvas) return;
-    event.preventDefault();
+  window.addEventListener('wheel', event => {
+    if (!enabled || event.ctrlKey || stage.classList.contains('focused') || document.querySelector('dialog[open]')) return;
+    const target = event.target;
+    if (document.pointerLockElement !== canvas) {
+      if (target?.closest?.('#hud-members, #room-chat-messages, button, input, select, textarea, [contenteditable="true"]')) {
+        if (!target.closest?.('#inventory-hud')) return;
+      }
+    }
     const now = event.timeStamp || performance.now();
-    const raw = event.deltaMode === 1 ? event.deltaY * 40 : event.deltaMode === 2 ? event.deltaY * 120 : event.deltaY;
-    if (now - lastWheelTime > 220 || (wheelAccum && Math.sign(raw) !== Math.sign(wheelAccum))) wheelAccum = 0;
+    // Prefer exact Win32/Chromium wheelDeltaY (120 units per physical detent, immune to Windows 1-line/zoom scaling).
+    let delta = 0, stepSize = 120;
+    if (typeof event.wheelDeltaY === 'number' && event.wheelDeltaY !== 0) {
+      delta = -event.wheelDeltaY;
+      stepSize = 120;
+    } else if (event.deltaY) {
+      if (event.deltaMode === 1) { delta = event.deltaY * 40; stepSize = 100; }
+      else if (event.deltaMode === 2) { delta = event.deltaY * 120; stepSize = 120; }
+      else { delta = event.deltaY; stepSize = 80; }
+    } else {
+      return;
+    }
+    event.preventDefault();
+    if (now - lastWheelTime > 180 || (wheelAccum && Math.sign(delta) !== Math.sign(wheelAccum))) wheelAccum = 0;
     lastWheelTime = now;
-    wheelAccum += raw;
-    const STEP = 75;
-    let steps = Math.trunc(wheelAccum / STEP);
-    if (steps === 0 && Math.abs(raw) >= 40) {
-      steps = Math.sign(raw);
+    wheelAccum += delta;
+    let steps = Math.trunc(wheelAccum / stepSize);
+    if (steps === 0 && event.deltaMode === 1 && Math.abs(event.deltaY) >= 1) {
+      steps = Math.sign(event.deltaY);
       wheelAccum = 0;
     } else if (steps !== 0) {
-      if (Math.abs(steps) === 1 && Math.abs(raw) <= 135) wheelAccum = 0;
-      else wheelAccum -= steps * STEP;
+      wheelAccum -= steps * stepSize;
     }
     if (steps !== 0) select(((selected + steps) % HOTBAR_SIZE + HOTBAR_SIZE) % HOTBAR_SIZE);
-  }, { passive: false });
+  }, { capture: true, passive: false });
 
   window.ticketInventory = {
     setTicket(value) {

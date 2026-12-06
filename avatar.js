@@ -121,20 +121,33 @@
     boardHand.scale.x=-1;
     boardHand.visible=false;
     propSocket.scale.setScalar(size);
+    const propCache=new Map();
     let propView=null, propId='', propDesign={}, raisedAmount=0, firstPerson=false;
     function setPropDesign(design) {
       propDesign=design || {};
-      propView?.setDesign(propDesign);
+      for (const view of propCache.values()) view.setDesign?.(propDesign);
     }
     function selectProp(id) {
       const next = (id === 'artboard' || id === 'lightboard' || id === 'flashlight' || id === 'binoculars') ? id : '';
       if (next === propId) return;
-      propView?.dispose();
+      if (propView) {
+        propView.updateLight?.(0, 0, firstPerson);
+        propView.root.visible = false;
+      }
       propId = next;
       boardHand.visible = next === 'artboard' || next === 'lightboard' || next === 'binoculars';
       propSocket.visible = true;
-      propView = next ? window.spectatorProps.create(next, propDesign) : null;
-      if (propView) propSocket.add(propView.root);
+      if (next) {
+        if (!propCache.has(next)) {
+          const created = window.spectatorProps.create(next, propDesign);
+          propSocket.add(created.root);
+          propCache.set(next, created);
+        }
+        propView = propCache.get(next);
+        propView.root.visible = true;
+      } else {
+        propView = null;
+      }
     }
     // Both sockets are expressed in avatar space. Applying the joint transforms
     // directly avoids walking the scene and inverting the avatar's world matrix.
@@ -451,7 +464,9 @@
       }
     function dispose() {
       disposed=true;
-      propView?.dispose();
+      for (const view of propCache.values()) view.dispose();
+      propCache.clear();
+      propView=null;
       removeNameLabel();
       for (const {view} of Object.values(gearViews)) view?.dispose();
       for (const material of [bodyMat,eyeMat,pupilMat,healthMat,shadeMat,overlayMat]) material.dispose();

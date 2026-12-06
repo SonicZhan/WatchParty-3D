@@ -1,23 +1,42 @@
 # WatchParty-3D
 
-> 沉浸式网页 3D 多人电竞观赛影厅，支持持票选座、空间语音、弹幕与手电筒/灯牌/望远镜等互动道具。
+> 面向小团体与好友圈的开源自部署网页 3D 私人电竞观赛影厅——支持中键同屏标点、类 KOOK 实时语音沟通、房间留言板与同屏弹幕，以及持票选座与互动观赛道具。
 >
-> A zero-build browser-based 3D multiplayer esports cinema with ticketed seating, spatial voice chat, live streams, and interactive props.
+> An open-source, self-hostable 3D multiplayer esports watch-party cinema in the browser, built for small friend groups—featuring middle-click screen pinging, real-time voice chat, room message board & live screen danmaku, ticketed seating, and interactive props.
 
 ---
 
+## 项目灵感与设计理念 / Inspiration & Philosophy
+
+本项目受到 [**palpitei.win/arena**](https://palpitei.win/arena) 的启发而制作，但在产品定位与实现理念上有所不同：
+
+- 我们非常认可基于 **Web + Three.js** 的轻量化 3D 多人在线观赛形态——无需下载客户端，即可在浏览器中营造出极具临场感与集体氛围的观赛体验。
+- 在此基础上，**WatchParty-3D** 更加聚焦于**开源、可自由部署与二次定制的私人观赛场景**：面向通常由数人至数十人组成的**小团体、社团或好友圈**，通过私有密码房间、内置实时语音沟通、同屏标点与互动道具，打造更贴近“和朋友坐在一起看比赛聊天”的沉浸式私密观赛空间。
+
+> Inspired by [**palpitei.win/arena**](https://palpitei.win/arena), **WatchParty-3D** shares the vision of lightweight, high-atmosphere 3D watch parties powered by Web + Three.js, while taking a different path: an **open-source, self-hostable, and customizable** private cinema tailored for small-to-medium groups (typically a few to a few dozen friends), centered around real-time voice communication and close-knit social interaction.
+
 ## 简介 / Overview
 
-基于原生 **Three.js + JavaScript + Node.js (`ws`)** 构建的零打包网页 3D 多人观赛影厅。和朋友持票入座、开启空间语音一起看电竞直播，还能在暗光巨幕厅里举应援灯牌、打手电筒或用望远镜放大看比赛。
+基于原生 **Three.js + JavaScript + Node.js (`ws`)** 构建，**前端零构建/零打包步骤**，开箱即可自部署。与朋友进入同一密码房间、持票入座，在暗光巨幕厅内开启实时语音并同步观看电竞直播，随时用中键在屏幕上标出战术重点、发房间弹幕互动，或举起应援灯牌、手电筒与望远镜一起助威。
 
-Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with no frontend build step. Grab a ticket, take a seat with friends in a dark velvet auditorium, watch live esports streams together with spatial WebRTC/Web Audio voice chat, and interact using cheer lightboards, flashlights, and binoculars.
+Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with **zero frontend build step**. Self-host a private room, take seats together in a dark velvet auditorium, talk over built-in WebRTC/Web Audio voice chat, ping key moments directly on the live screen, send room danmaku, and cheer with interactive 3D props.
 
-## 核心特性 / Features
+## 特色功能 / Core Features
+
+### 重点互动体验 / Highlighted Social Features
+
+- **中键同屏标点（实时重点提示） / Middle-Click Screen & Surface Pinging**
+  - 在影厅视角或**放大观赛模式（`G`）**下，直接按下**鼠标中键**（支持在设置中自定义按键），即可在直播银幕或影厅任意表面投射全房实时同步的定位标记，方便在残局、团战、战术走位或精彩操作时快速与朋友指出画面重点。
+- **内置实时语音沟通（类 KOOK 语音频道体验） / Built-In Voice Chat (KOOK-Style Experience)**
+  - 无需额外开启第三方语音软件，进房即可开麦畅聊；提供**自由麦 / 按键说话（PTT）**一键切换、**RNNoise 神经网络实时降噪**、**按成员独立调节音量（0%–200%）**，并结合 WebRTC 点对点与服务端中继双路径保障连通性，同时支持基于座位距离与朝向的 Web Audio 空间音频，还原类似 KOOK 等语音开黑工具的流畅交流体验。
+- **房间留言板与同屏弹幕 / Room Message Board & Live Screen Danmaku**
+  - 按 `Enter` 键呼出房间留言板，输入内容并回车即可发送全房成员可见的聊天消息（保留房内近期记录，收到新消息时聊天栏会自动半透明浮现 30 秒且不抢占操控焦点）；与此同时，该消息会以**带发言者头像与昵称的专属弹幕**形式直接划过直播画面，与直播平台原生弹幕清晰区分。
+
+### 影厅氛围与扩展能力 / Cinema & Immersion
 
 - **156 席暗光红丝绒巨幕影厅 / 156-Seat Velvet Auditorium**：浅弧 16:9 巨幕、三区动态银幕溢光、舞台地板实时银幕反射着色器、放映机体积光束、空气灰尘粒子与零依赖 WebGL2 MSAA + Bloom 后处理。
 - **持票选座与多人同步 / Ticketed Seating & Multiplayer Sync**：房内随机出票与抢座裁定、座位图（`B`）、角色移动/跳跃/蹲姿/欢呼/口型动作及穿戴装备全房同步。
-- **空间语音与降噪 / Spatial Voice & Noise Suppression**：WebRTC 点对点 + 房间中继双路径、基于距离/方向/遮挡的 Web Audio 空间化、集成 RNNoise 降噪与自由麦/按键说话切换。
-- **实时直播与房间互动 / Live Streams & Room Chat**：支持多直播频道与管理员切台、放大观赛模式（`G`）、房间弹幕与 30 秒自动显隐聊天栏（`Enter`）、场景表面标点。
+- **多路直播与独立管理 / Live Streams & Room Control**：支持多直播源切换、管理员密码切台与放大观赛模式（`G`），所有代码开源透明，支持按需私有化部署与二次开发。
 - **趣味观赛道具 / Interactive Spectator Props**：
   - **应援灯牌 & 自定义画板**：举牌时本地动态点光源实时照亮本人与邻座；
   - **手电筒（左键开关）**：真实 `SpotLight` + 体积光锥，全房可见光束与照亮区域；
@@ -32,11 +51,12 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with no frontend
 | `Space` / `Ctrl` | 跳跃 / 蹲下 / Jump & Crouch |
 | `F` | 坐下 / 离座 / Sit or Stand |
 | `G` | 放大观赛 / 返回影厅 / Focus Screen |
+| `鼠标中键 / MMB` | 银幕与场景表面实时标点（支持放大模式） / Ping Screen & Surface |
+| `Enter` | 打开房间留言板（发送消息并同步划过直播弹幕） / Room Chat & Danmaku |
 | `Tab` | 打开物品栏与背包 / Inventory |
-| `Enter` | 打开房间聊天 / Room Chat |
 | `B` | 打开影厅座位图 / Seat Map |
 | `V` / `H` | 切换视角 / 欢呼 / Camera & Cheer |
-| 鼠标左键 / `LMB` | 使用手持道具（手电筒开关、第一人称望远镜变焦、举牌/看票） |
+| `鼠标左键 / LMB` | 使用手持道具（手电筒开关、第一人称望远镜变焦、举牌/看票） |
 
 ## 快速启动 / Quick Start
 

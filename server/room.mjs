@@ -191,7 +191,7 @@ async function body(req) {
   }
   return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
-const admin=await createRoomAdmin({dataDir,session,originOK,body,reply,broadcast});
+const admin=await createRoomAdmin({dataDir,roomId:config.id,publicOrigin,session,originOK,body,reply,broadcast});
 const watch=createWatchRelay({members,broadcast,reply,body,session,originOK,channelManaged:admin.managed});
 const programmeClock=createProgrammeClockRoute({members,session,body,reply,originOK});
 const huyaDanmu=createHuyaDanmu();

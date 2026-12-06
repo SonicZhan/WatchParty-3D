@@ -4,13 +4,14 @@ import path from 'node:path';
 
 const channels=new Set(['zh','en','huya','bili1883358196']);
 const grantMs=10*60_000;
+const persistSeconds=180*86400;
 
 async function optionalFile(filename) {
   try {return await readFile(filename,'utf8');}
   catch(error) {if(error.code==='ENOENT')return null;throw error;}
 }
 
-export async function createRoomAdmin({dataDir,session,originOK,body,reply,broadcast}) {
+export async function createRoomAdmin({dataDir,roomId='',publicOrigin='',session,originOK,body,reply,broadcast}) {
   const filename=path.join(dataDir,'channel.json');
   const saved=await optionalFile(filename);
   let channel=saved===null ? 'zh' : JSON.parse(saved).channel;
@@ -19,11 +20,44 @@ export async function createRoomAdmin({dataDir,session,originOK,body,reply,broad
   const key=randomBytes(32);
   const digest=value=>createHmac('sha256',key).update(value).digest();
   const expected=secret ? digest(secret) : null;
+  // Deterministic HMAC key bound to current admin password + roomId: survives server restarts
+  // and automatically revokes all persistent admin cookies if admin password rotates.
+  const persistKey=secret ? createHmac('sha256',Buffer.from(secret,'utf8')).update('cinema/admin-persist/v1/'+roomId).digest() : null;
+  const adminCookieName='cinema_admin_'+(roomId || 'room');
+  const signPersist=payload=>createHmac('sha256',persistKey).update(payload).digest();
   let total={count:0,until:0};
   let writes=Promise.resolve();
 
+  function issueAdminCookie(req,voiceKey,now) {
+    const payload=Buffer.from(JSON.stringify([voiceKey,now+persistSeconds*1000,randomUUID()])).toString('base64url');
+    const token=payload+'.'+signPersist(payload).toString('base64url');
+    return formatAdminCookie(req,token,persistSeconds);
+  }
+  function formatAdminCookie(req,value,lifetime) {
+    const secure=publicOrigin && (req.headers.origin===publicOrigin || req.headers.host===new URL(publicOrigin).host);
+    return adminCookieName+'='+value+'; Path=/api/admin/; HttpOnly; SameSite=Strict; Max-Age='+lifetime+(secure?'; Secure':'');
+  }
+  function hasValidAdminCookie(req,user) {
+    if(!persistKey || !user?.voiceKey)return false;
+    const prefix=adminCookieName+'=';
+    const token=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(prefix))?.slice(prefix.length);
+    if(!token || token.length>700)return false;
+    const parts=token.split('.');
+    if(parts.length!==2 || !/^[A-Za-z0-9_-]{43}$/.test(parts[1]))return false;
+    const mac=Buffer.from(parts[1],'base64url');
+    if(!timingSafeEqual(mac,signPersist(parts[0])))return false;
+    try {
+      const [voiceKey,expires]=JSON.parse(Buffer.from(parts[0],'base64url').toString('utf8'));
+      return voiceKey===user.voiceKey && expires>Date.now();
+    } catch {return false;}
+  }
+  function isAdmin(req,user) {
+    if(!expected || !user)return false;
+    return user.adminUntil>Date.now() || hasValidAdminCookie(req,user);
+  }
+
   async function commit(req,user,next) {
-    if(session(req)!==user || !(user.adminUntil>Date.now()))return 403;
+    if(session(req)!==user || !isAdmin(req,user))return 403;
     if(next===channel)return 200;
     const temp=filename+'.'+randomUUID()+'.tmp';
     try {
@@ -39,6 +73,14 @@ export async function createRoomAdmin({dataDir,session,originOK,body,reply,broad
   }
 
   async function route(req,res,route) {
+    if(route==='/api/admin/status') {
+      if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
+      const user=session(req);
+      if(!user)return reply(res,401,{error:'login_required'});
+      const unlocked=isAdmin(req,user);
+      if(unlocked) user.adminUntil=Math.min(user.until,Date.now()+grantMs);
+      return reply(res,200,{ok:true,unlocked,channel});
+    }
     if(!['/api/admin/channel','/api/admin/unlock','/api/admin/lock'].includes(route))
       return reply(res,404,{error:'not_found'});
     if(req.method!=='POST')return reply(res,405,{error:'method_not_allowed'});
@@ -47,6 +89,7 @@ export async function createRoomAdmin({dataDir,session,originOK,body,reply,broad
     if(!user)return reply(res,401,{error:'login_required'});
     if(route==='/api/admin/lock') {
       delete user.adminUntil;
+      res.setHeader('Set-Cookie',formatAdminCookie(req,'',0));
       return reply(res,200,{ok:true});
     }
     if(!/^application\/json\b/i.test(req.headers['content-type']||''))
@@ -66,9 +109,10 @@ export async function createRoomAdmin({dataDir,session,originOK,body,reply,broad
       }
       delete user.adminAttempts;
       user.adminUntil=Math.min(user.until,now+grantMs);
-      return reply(res,200,{ok:true});
+      if(persistKey && user.voiceKey) res.setHeader('Set-Cookie',issueAdminCookie(req,user.voiceKey,now));
+      return reply(res,200,{ok:true,channel});
     }
-    if(!(user.adminUntil>Date.now()))return reply(res,403,{error:'admin_required'});
+    if(!isAdmin(req,user))return reply(res,403,{error:'admin_required'});
     const data=await body(req);
     if(!channels.has(data?.channel))return reply(res,400,{error:'invalid_channel'});
     const job=writes.then(()=>commit(req,user,data.channel));

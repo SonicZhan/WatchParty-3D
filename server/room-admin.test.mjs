@@ -25,8 +25,8 @@ test('admin changes reach every session and persist over reconnects, write failu
   t.after(async()=>{for(const ws of sockets)ws.terminate();await stop();await rm(dir,{recursive:true,force:true});});
   const post=(route,data,cookie='',from=origin)=>fetch(origin+'/api/'+route,{method:'POST',headers:{
     'content-type':'application/json',cookie,...(from?{origin:from}:{})},body:JSON.stringify(data)});
-  async function login(name) {
-    const res=await post('login',{name,password:pw,roomId});assert.equal(res.status,200);
+  async function login(name, viewerId = '11111111-1111-4111-8111-111111111111') {
+    const res=await post('login',{name,password:pw,roomId,viewerId});assert.equal(res.status,200);
     return res.headers.getSetCookie()[0].split(';')[0];
   }
   const channel=async()=>(await (await fetch(origin+'/api/room')).json()).channel;
@@ -47,8 +47,12 @@ test('admin changes reach every session and persist over reconnects, write failu
   assert.equal((await post('admin/unlock',{password:adminPw},admin,'https://invalid.example')).status,403);
   assert.equal((await post('admin/unlock',{password:adminPw},admin,'')).status,403);
   assert.equal((await post('admin/unlock',{password:pw},admin)).status,401);
-  assert.equal((await post('admin/unlock',{password:adminPw},admin)).status,200);
+  const unlockRes=await post('admin/unlock',{password:adminPw},admin);
+  assert.equal(unlockRes.status,200);
+  const adminPersistCookie=unlockRes.headers.getSetCookie().find(c=>c.startsWith('cinema_admin_'+roomId+'='))?.split(';')[0];
+  assert.ok(adminPersistCookie,'unlock must issue persistent HttpOnly admin cookie');
   assert.equal((await post('admin/channel',{channel:'huya'},viewer)).status,403);
+  assert.equal((await post('admin/channel',{channel:'huya'},viewer+'; '+adminPersistCookie)).status,403);
   assert.equal((await post('admin/channel',{channel:'huya'},admin,'')).status,403);
   assert.equal((await post('admin/channel',{channel:'invalid'},admin)).status,400);
   const a=connect(admin),b=connect(viewer);assert.deepEqual(await Promise.all([a.welcome,b.welcome]),['zh','zh']);
@@ -72,12 +76,21 @@ test('admin changes reach every session and persist over reconnects, write failu
   const late=connect(viewer);assert.equal(await late.welcome,stored);
   assert.deepEqual(seen[0],seen[1]);assert.deepEqual([...seen[0]].sort(),['bili1883358196','en','huya']);
   assert.equal(seen[0].at(-1),stored);assert.equal(await channel(),stored);
-  assert.equal((await post('admin/lock',{},admin)).status,200);
+  const lockRes=await post('admin/lock',{},admin);
+  assert.equal(lockRes.status,200);
+  assert.ok(lockRes.headers.getSetCookie().some(c=>c.startsWith('cinema_admin_'+roomId+'=;') && c.includes('Max-Age=0')));
   assert.equal((await post('admin/channel',{channel:'zh'},admin)).status,403);
   for(let i=0;i<6;i++)assert.equal((await post('admin/unlock',{password:'wrong'},viewer)).status,401);
   assert.equal((await post('admin/unlock',{password:adminPw},viewer)).status,429);
   await login('fresh viewer');
   await stop();await start();assert.equal(await channel(),stored);
   assert.equal((await post('admin/channel',{channel:'zh'},admin)).status,401);
+  // Same account + browser after server restart retains admin via persistent HMAC cookie without re-entering password!
+  const relogAdmin=await login('admin');
+  const statusRes=await fetch(origin+'/api/admin/status',{headers:{cookie:relogAdmin+'; '+adminPersistCookie}});
+  assert.equal(statusRes.status,200);
+  assert.equal((await statusRes.json()).unlocked,true);
+  assert.equal((await post('admin/channel',{channel:'huya'},relogAdmin+'; '+adminPersistCookie)).status,200);
+  assert.equal((await post('admin/channel',{channel:stored},relogAdmin+'; '+adminPersistCookie)).status,200);
   const fresh=await login('fresh');assert.equal(await connect(fresh).welcome,stored);
 });

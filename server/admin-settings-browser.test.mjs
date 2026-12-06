@@ -21,11 +21,11 @@ test('room settings verify, apply the acknowledged channel, and relock even duri
     const next = () => new Promise(resolve => setTimeout(resolve,40));
     const pending = [];
     window.fetch = (url,options) => new Promise(resolve => pending.push({url,options,resolve}));
-    function respond(index,action,status,body) {
+    function respond(index,action,status,body,method='POST') {
       assert(pending[index], 'missing '+action+' request '+index+' after '+pending.length);
       const {url,options,resolve} = pending[index];
-      assert(url==='/api/admin/'+action,'wrong admin endpoint');
-      assert(options.method==='POST' && options.credentials==='include','missing same-origin admin credentials');
+      assert(url==='/api/admin/'+action,'wrong admin endpoint: '+url);
+      assert(options.method===method && options.credentials==='include','missing same-origin admin credentials');
       resolve({status,ok:status===200,json:async()=>body});
     }
     (async () => {
@@ -39,18 +39,21 @@ test('room settings verify, apply the acknowledged channel, and relock even duri
       assert(get('settings-dialog').open,'personal settings did not open');
       assert(!get('station-channel'),'a direct switch still exists in watch tools');
       entry.click();
+      await next();
+      respond(0,'status',200,{ok:true,unlocked:false,channel:'zh'},'GET');
+      await next();
       assert(admin.open && form.hidden,'channel controls shown before authentication');
       password.value='test-invalid';
       get('room-admin-verify').click();
       await next();
-      respond(0,'unlock',401);
+      respond(1,'unlock',401);
       await next();
       assert(form.hidden && status.textContent.includes('密码'),'incorrect passwords should stay locked');
       assert(password.value==='','password was retained');
       password.value='test-valid';
       get('room-admin-verify').click();
       await next();
-      respond(1,'unlock',429);
+      respond(2,'unlock',429);
       await next();
       assert(form.hidden && status.textContent.includes('稍后'),'rate limit not displayed');
       window.cinemaRoomChannel='en';
@@ -58,33 +61,31 @@ test('room settings verify, apply the acknowledged channel, and relock even duri
       password.value='test-valid';
       get('room-admin-verify').click();
       await next();
-      respond(2,'unlock',200,{ok:true});
+      respond(3,'unlock',200,{ok:true});
       await next();
       assert(!form.hidden && channel.value==='en','unlock did not use the room snapshot');
       channel.value='bili1883358196';
       get('room-admin-apply').click();
       await next();
-      assert(JSON.parse(pending[3].options.body).channel==='bili1883358196','wrong channel sent');
+      assert(JSON.parse(pending[4].options.body).channel==='bili1883358196','wrong channel sent');
       assert(!status.textContent.includes('已切换'),'reported success before acknowledgment');
-      respond(3,'channel',200,{ok:true,channel:'bili1883358196'});
+      respond(4,'channel',200,{ok:true,channel:'bili1883358196'});
       await next();
       assert(channel.value==='bili1883358196' && status.textContent.includes('已切换'),'acknowledgment was not reflected');
+      // Closing and reopening preserves persistent admin authorization without asking for password again!
       get('room-admin-close').click();
       await next();
-      respond(4,'lock',200,{ok:true});
       entry.click();
-      assert(admin.open && form.hidden && password.value==='','reopening exposed the old authorization');
-      password.value='test-valid';
-      get('room-admin-verify').click();
       await next();
-      get('room-admin-close').click();
+      respond(5,'status',200,{ok:true,unlocked:true,channel:'bili1883358196'},'GET');
       await next();
-      assert(pending.length===6,'a lock overtook an in-flight unlock');
-      respond(5,'unlock',200,{ok:true});
+      assert(admin.open && !form.hidden,'reopening should stay unlocked via persistent admin status');
+      // Explicit lock button revokes persistent admin access.
+      get('room-admin-lock').click();
       await next();
       respond(6,'lock',200,{ok:true});
       await next();
-      assert(!admin.open && form.hidden,'a late unlock restored the closed panel');
+      assert(admin.open && form.hidden,'explicit lock must hide channel controls');
       get('report').textContent='passed';
     })().catch(error => {get('report').textContent=error.message;});
   `;

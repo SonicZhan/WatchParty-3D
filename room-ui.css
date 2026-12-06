@@ -725,3 +725,332 @@ body > header, body > footer { display:none; }
 #binocular-overlay { position:absolute; inset:0; z-index:7; pointer-events:none; opacity:0; }
 #binocular-overlay[hidden] { display:none; }
 #binocular-overlay svg { display:block; width:100%; height:100%; }
+
+
+/* GitHub-inspired dark sign-in modal for #room-dialog */
+#room-dialog.gh-auth-dialog {
+  width: min(388px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 26px 26px 22px;
+  border: 1px solid #30363d;
+  border-radius: 12px;
+  background: #0d1117;
+  color: #e6edf3;
+  box-shadow: 0 18px 48px rgba(1, 4, 9, 0.78);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+}
+#room-dialog.gh-auth-dialog::backdrop {
+  background: rgba(1, 4, 9, 0.76);
+  backdrop-filter: blur(4px);
+}
+#room-dialog .gh-dialog-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #8b949e;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+#room-dialog .gh-dialog-close:hover {
+  background: #21262d;
+  color: #f0f6fc;
+}
+#room-dialog :focus-visible {
+  outline: 2px solid #388bfd;
+  outline-offset: 1px;
+}
+#room-dialog .gh-auth-header {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+#room-dialog .gh-brand-mark {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+}
+#room-dialog #room-title {
+  margin: 2px 0 0;
+  color: #f0f6fc;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+#room-dialog #room-code {
+  margin: 0;
+  color: #8b949e;
+  font-size: 12px;
+}
+#room-dialog #room-login {
+  display: grid;
+  gap: 13px;
+}
+#room-dialog #room-login[hidden],
+#room-dialog #room-roster[hidden],
+#room-dialog #room-forget[hidden],
+#room-dialog #room-skip-mic[hidden],
+#room-dialog #room-custom-team-row[hidden] {
+  display: none;
+}
+#room-dialog .gh-field {
+  display: grid;
+  gap: 6px;
+}
+#room-dialog .gh-field label {
+  display: block;
+  margin: 0;
+  color: #e6edf3;
+  font-size: 13px;
+  font-weight: 500;
+}
+#room-dialog .gh-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#room-dialog .gh-link-btn {
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: #58a6ff;
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+}
+#room-dialog .gh-link-btn:hover {
+  text-decoration: underline;
+  border-color: transparent;
+}
+#room-dialog #room-login input:not([type=checkbox]):not([type=color]),
+#room-dialog #room-login select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  height: 36px;
+  padding: 5px 12px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #0d1117;
+  color: #f0f6fc;
+  font-size: 14px;
+  line-height: 20px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+#room-dialog #room-login input::placeholder {
+  color: #6e7681;
+}
+#room-dialog #room-login input:not([type=checkbox]):focus,
+#room-dialog #room-login select:focus {
+  outline: none;
+  border-color: #388bfd;
+  box-shadow: 0 0 0 3px rgba(56, 139, 253, 0.28);
+}
+#room-dialog .admission-choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px;
+  gap: 10px;
+  align-items: end;
+}
+#room-dialog #room-color {
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  min-height: 36px;
+  padding: 3px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #161b22;
+  cursor: pointer;
+}
+#room-dialog .gh-checks {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+}
+#room-dialog .relay-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #8b949e;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+#room-dialog input[type=checkbox] {
+  accent-color: #2f81f7;
+  margin: 0;
+}
+#room-dialog .gh-btn-primary {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 16px;
+  border: 1px solid rgba(240, 246, 252, 0.12);
+  border-radius: 6px;
+  background: #238636;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+#room-dialog .gh-btn-primary:hover:not(:disabled) {
+  background: #2ea043;
+  border-color: rgba(240, 246, 252, 0.2);
+}
+#room-dialog .gh-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+#room-dialog .gh-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #8b949e;
+  font-size: 12px;
+  margin: 2px 0;
+}
+#room-dialog .gh-divider::before,
+#room-dialog .gh-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #21262d;
+}
+#room-dialog .gh-oauth-group {
+  display: grid;
+  gap: 9px;
+}
+#room-dialog .gh-btn-oauth {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 14px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #21262d;
+  color: #f0f6fc;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+#room-dialog .gh-btn-oauth:hover:not(:disabled) {
+  background: #30363d;
+  border-color: #8b949e;
+}
+#room-dialog .gh-oauth-logo {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: contain;
+  background: #ffffff;
+}
+#room-dialog .gh-oauth-tag {
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid #30363d;
+  border-radius: 999px;
+  background: #161b22;
+  color: #8b949e;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+#room-dialog .gh-auth-footer {
+  margin: 4px 0 0;
+  text-align: center;
+  color: #8b949e;
+  font-size: 12px;
+}
+#room-dialog .gh-auth-footer a {
+  color: #58a6ff;
+  text-decoration: none;
+}
+#room-dialog .gh-auth-footer a:hover {
+  text-decoration: underline;
+}
+#room-dialog #room-roster {
+  display: grid;
+  gap: 12px;
+}
+#room-dialog #room-members {
+  margin: 0;
+  padding: 10px 14px 10px 26px;
+  border: 1px solid #21262d;
+  border-radius: 6px;
+  background: #161b22;
+  color: #e6edf3;
+  font-size: 13px;
+  line-height: 1.75;
+}
+#room-dialog #room-members [data-speaking=true] {
+  color: #3fb950;
+  font-weight: 600;
+}
+#room-dialog .gh-roster-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+#room-dialog .gh-btn-secondary,
+#room-dialog .gh-btn-danger {
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #21262d;
+  color: #c9d1d9;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#room-dialog .gh-btn-secondary:hover {
+  background: #30363d;
+  border-color: #8b949e;
+  color: #f0f6fc;
+}
+#room-dialog .gh-btn-danger {
+  color: #f85149;
+}
+#room-dialog .gh-btn-danger:hover {
+  background: #da3633;
+  border-color: #f85149;
+  color: #ffffff;
+}
+#room-dialog #room-skip-mic {
+  width: 100%;
+  margin-top: 8px;
+}
+#room-dialog #room-message {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(56, 139, 253, 0.35);
+  border-radius: 6px;
+  background: rgba(56, 139, 253, 0.1);
+  color: #c9d1d9;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: center;
+}
+#room-dialog #room-message:empty {
+  display: none;
+}

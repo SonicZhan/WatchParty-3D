@@ -420,11 +420,44 @@
     adminChannelForm.hidden = !adminUnlocked;
     $('room-admin-verify').disabled = adminBusy;
     $('room-admin-apply').disabled = adminBusy;
+    const lockBtn = $('room-admin-lock');
+    if (lockBtn) lockBtn.disabled = adminBusy;
     adminChannel.disabled = adminBusy;
   }
   function postAdmin(action, data) {
     return fetch(`/api/admin/${action}`, {method:'POST', credentials:'include',
       headers:{'content-type':'application/json'}, body:JSON.stringify(data), signal:AbortSignal.timeout(8000)});
+  }
+  function checkAdminStatus() {
+    const visit = adminVisit;
+    const revision = channelRevision;
+    const current = () => visit === adminVisit && adminDialog.open;
+    adminBusy = true;
+    renderAdmin();
+    adminQueue = adminQueue.then(async () => {
+      if (!current()) return;
+      try {
+        const response = await fetch('/api/admin/status', {method:'GET', credentials:'include', cache:'no-store', signal:AbortSignal.timeout(8000)});
+        if (!current() || !response.ok) return;
+        const result = await response.json();
+        if (!current() || !result.ok) return;
+        if (roomChannels.includes(result.channel) && revision === channelRevision) {
+          confirmedChannel = result.channel;
+          adminChannel.value = confirmedChannel;
+        }
+        adminUnlocked = Boolean(result.unlocked);
+        adminStatus.textContent = '';
+      } catch {
+        /* Stay on unlock form if status check fails. */
+      } finally {
+        if (current()) {
+          adminBusy = false;
+          renderAdmin();
+          if (adminUnlocked) adminChannel.focus();
+          else adminPassword.focus();
+        }
+      }
+    });
   }
   function administer(action, data) {
     if (adminBusy || !adminDialog.open) return;
@@ -433,7 +466,7 @@
     const current = () => visit === adminVisit && adminDialog.open;
     adminBusy = true;
     renderAdmin();
-    adminStatus.textContent = action === 'unlock' ? '正在验证…' : '正在切换…';
+    adminStatus.textContent = action === 'unlock' ? '正在验证…' : action === 'lock' ? '正在退出管理员…' : '正在切换…';
     adminQueue = adminQueue.then(async () => {
       if (!current()) return;
       try {
@@ -460,7 +493,10 @@
         adminChannel.value = confirmedChannel;
         if (action === 'unlock') {
           adminUnlocked = true;
-          adminStatus.textContent = '';
+          adminStatus.textContent = '已解锁（本机当前账号后续免密）';
+        } else if (action === 'lock') {
+          adminUnlocked = false;
+          adminStatus.textContent = '已取消本机管理员免密。';
         } else adminStatus.textContent = '已切换全房直播频道。';
       } catch {
         if (current()) adminStatus.textContent = '房间服务暂时无法完成操作，请重试。';
@@ -469,6 +505,7 @@
           adminBusy = false;
           renderAdmin();
           if (action === 'unlock' && adminUnlocked) adminChannel.focus();
+          if (action === 'lock' && !adminUnlocked) adminPassword.focus();
         }
       }
     });
@@ -481,6 +518,7 @@
     renderAdmin();
     adminDialog.showModal();
     adminOpen = true;
+    checkAdminStatus();
   });
   function endAdminVisit() {
     if (!adminOpen) return;
@@ -488,11 +526,12 @@
     adminVisit++;
     adminPassword.value = '';
     adminStatus.textContent = '';
-    adminUnlocked = adminBusy = false;
+    adminBusy = false;
     renderAdmin();
-    // Lock after any in-flight request so a late unlock cannot survive closing the dialog.
-    adminQueue = adminQueue.then(() => postAdmin('lock',{})).catch(() => {});
   }
+  $('room-admin-lock')?.addEventListener('click', () => {
+    if (adminUnlocked && !adminBusy) void administer('lock', {});
+  });
   function closeAdmin() {
     adminDialog.close();
     endAdminVisit();

@@ -233,28 +233,72 @@
         <button id="toggle-mic" type="button" hidden>闭麦</button>
         <span id="voice-status" role="status"></span>
       </div>
-      <dialog id="room-dialog" class="paper-dialog" aria-labelledby="room-title">
-        <div class="picker-heading"><h2 id="room-title">加入观战房</h2><button id="room-close" aria-label="关闭">×</button></div>
-        <p id="room-code"></p>
-        <form id="room-login" method="post" action="/api/login">
-          <label>昵称<input id="room-name-input" name="username" required maxlength="24" autocomplete="username" placeholder="朋友会看到的名字" /></label>
-          <label>房间密码<input id="room-password" name="password" required maxlength="128" type="password" autocomplete="current-password" /></label>
-          <div class="admission-choices">
-            <label>支持战队<select id="room-team" required></select></label>
-            <label>角色颜色<input id="room-color" type="color" value="#15baa5" /></label>
+      <dialog id="room-dialog" class="gh-auth-dialog" aria-labelledby="room-title">
+        <button id="room-close" class="gh-dialog-close" type="button" aria-label="关闭">×</button>
+        <div class="gh-auth-header">
+          <div class="gh-brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 36 36" width="38" height="38" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="18" cy="18" r="17" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+              <rect x="8.5" y="10.5" width="19" height="12.5" rx="2.5" stroke="#f0f6fc" stroke-width="1.8"/>
+              <path d="M15.5 14.3L21 16.75L15.5 19.2V14.3Z" fill="#f0f6fc"/>
+              <path d="M13 26H23" stroke="#8b949e" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
           </div>
-          <label id="room-custom-team-row" hidden>自定义队名<input id="room-custom-team" maxlength="24" /></label>
-          <label class="relay-choice"><input id="room-hide-ip" type="checkbox" disabled /> 向同房玩家隐藏我的 IP（语音经房间服务器转发）</label>
-          <label class="relay-choice"><input id="room-remember" type="checkbox" checked /> 在此设备记住本房登录</label>
-          <button id="join-room" type="submit" class="uiverse-push"><span class="uiverse-push-face">进入影厅</span></button>
-        </form>
-        <button id="room-skip-mic" type="button" hidden>只收听，继续入房</button>
-        <div id="room-roster" hidden><ul id="room-members"></ul>
-          <label class="relay-choice"><input id="voice-relay" type="checkbox" /> <span id="voice-relay-label">语音固定走房间中继</span></label>
-          <button id="copy-room" type="button">复制房间网址</button>
-          <button id="leave-room" type="button">离开联机</button>
+          <h2 id="room-title">加入观战房</h2>
+          <p id="room-code"></p>
         </div>
-        <button id="room-forget" type="button" hidden>忘记本房登录</button>
+        <form id="room-login" method="post" action="/api/login">
+          <div class="gh-field">
+            <label for="room-name-input">昵称</label>
+            <input id="room-name-input" name="username" required maxlength="24" autocomplete="username" placeholder="朋友会看到的名字" />
+          </div>
+          <div class="gh-field">
+            <div class="gh-label-row">
+              <label for="room-password">房间密码</label>
+              <button id="room-forget" class="gh-link-btn" type="button" hidden>忘记本房登录</button>
+            </div>
+            <input id="room-password" name="password" required maxlength="128" type="password" autocomplete="current-password" placeholder="输入房主提供的密码" />
+          </div>
+          <div class="admission-choices">
+            <div class="gh-field">
+              <label for="room-team">支持战队</label>
+              <select id="room-team" required></select>
+            </div>
+            <div class="gh-field">
+              <label for="room-color">角色颜色</label>
+              <input id="room-color" type="color" value="#15baa5" />
+            </div>
+          </div>
+          <div id="room-custom-team-row" class="gh-field" hidden>
+            <label for="room-custom-team">自定义队名</label>
+            <input id="room-custom-team" maxlength="24" placeholder="输入战队名称" />
+          </div>
+          <div class="gh-checks">
+            <label class="relay-choice"><input id="room-remember" type="checkbox" checked /> 在此设备记住本房登录（下次免弹窗直连）</label>
+            <label class="relay-choice"><input id="room-hide-ip" type="checkbox" disabled /> 向同房玩家隐藏我的 IP（语音经服务器中继）</label>
+          </div>
+          <button id="join-room" type="submit" class="gh-btn-primary">进入影厅</button>
+          <div class="gh-divider" aria-hidden="true"><span>或</span></div>
+          <div class="gh-oauth-group">
+            <button id="room-oauth-nbt" class="gh-btn-oauth" type="button" data-provider="nbt">
+              <img class="gh-oauth-logo" src="assets/cinema/nbt-esports-logo.png" alt="" width="22" height="22" />
+              <span>使用宁理电竞社账号登录</span>
+              <span class="gh-oauth-tag">敬请期待</span>
+            </button>
+          </div>
+          <p class="gh-auth-footer">
+            社团联动：<a href="https://cn.nbtesportsclub.online/" target="_blank" rel="noopener noreferrer">宁波理工电竞社</a>
+          </p>
+        </form>
+        <button id="room-skip-mic" class="gh-btn-secondary" type="button" hidden>只收听，继续入房</button>
+        <div id="room-roster" hidden>
+          <ul id="room-members"></ul>
+          <label class="relay-choice"><input id="voice-relay" type="checkbox" /> <span id="voice-relay-label">语音固定走房间中继</span></label>
+          <div class="gh-roster-actions">
+            <button id="copy-room" class="gh-btn-secondary" type="button">复制房间网址</button>
+            <button id="leave-room" class="gh-btn-danger" type="button">离开联机</button>
+          </div>
+        </div>
         <p id="room-message" role="status"></p>
       </dialog>
       <dialog id="watch-sync-dialog" class="paper-dialog" aria-labelledby="sync-title">
@@ -387,6 +431,7 @@
             <option value="huya">虎牙 DANK1NG</option>
           </select>
           <button type="submit" id="room-admin-apply">切换频道</button>
+          <button type="button" id="room-admin-lock" class="settings-quiet">取消本机免密</button>
         </form>
         <p id="room-admin-status" role="status"></p>
       </dialog>

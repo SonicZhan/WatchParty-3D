@@ -110,10 +110,10 @@ test('room admissions, arbitration, RTC, departure and restart', {timeout:18000}
   assert.equal(clockB.watchers,2);
   assert.equal(b.hello.peers.length,2);
   assert.match(b.hello.peers.find(p=>p.id===a.id).voiceKey,/^[a-f0-9]{32}$/);
-  for (const asset of ['gear-model.js','assets/gear/top-hat.json','assets/gear/sunglasses.json']) {
+  for (const asset of ['gear-model.js','assets/gear/top-hat.json','assets/gear/sunglasses.json','assets/jerseys/spirit.webp']) {
     assert.equal((await fetch(origin+'/'+asset)).status,200);
   }
-  const loadout={head:'red-hat',face:'sunglasses'};
+  const loadout={head:'red-hat',face:'sunglasses',body:'team-jersey'};
   const equipped=next(b.ws,e=>e.type==='gear' && e.id===a.id);
   a.ws.send(JSON.stringify({type:'gear',gear:loadout}));
   assert.deepEqual((await equipped).gear,loadout);

@@ -8,6 +8,7 @@ function createRemoteAudience(scene, plan) {
     if (people.has(peer.id)) return;
     const avatar = createAvatar();
     avatar.setColor(peer.avatarColor || '#15baa5');
+    avatar.setTeam(peer.team || 'none');
     avatar.setGear(peer.gear);
     avatar.setPropDesign(peer.propDesign || {team:peer.team,art:''});
     const ticket = createTicketProp({auditoriumLighting:true});
@@ -54,6 +55,7 @@ function createRemoteAudience(scene, plan) {
   }
   return {add, remove, tick, *avatars() { for (const [id, p] of people) yield [id,p.avatar]; }, setNameLabel(id, label){people.get(id)?.avatar.setNameLabel(label);},
     setColor(id, color){people.get(id)?.avatar.setColor(color);},
+    setTeam(id, team){people.get(id)?.avatar.setTeam(team);},
     setPropDesign(id, design){people.get(id)?.avatar.setPropDesign(design);},
     setGear(id, gear){people.get(id)?.avatar.setGear(gear);}};
 }

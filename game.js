@@ -1060,10 +1060,15 @@
   document.addEventListener('cinema-settings-open', () => { releaseInputs(); room.voice.setPtt(false); });
   let lastVisuals;
   let lastAvatarColor;
-  window.cinemaSettings.subscribe(({visuals,avatarColor}) => {
+  let lastTeam;
+  window.cinemaSettings.subscribe(({visuals,avatarColor,team}) => {
     if (avatarColor !== lastAvatarColor) {
       avatar.setColor(avatarColor);
       lastAvatarColor = avatarColor;
+    }
+    if (team !== lastTeam) {
+      avatar.setTeam(team);
+      lastTeam = team;
     }
     if (visuals === lastVisuals) return;
     lastVisuals = visuals;

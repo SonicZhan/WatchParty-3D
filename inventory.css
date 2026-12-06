@@ -153,6 +153,15 @@
   white-space: nowrap;
   font: 700 11px/1.2 Consolas, monospace;
 }
+.inventory-drag-ghost[data-model-icon="true"] {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent center/contain no-repeat;
+  box-shadow: none;
+  transform: translate(-50%, -50%);
+}
 #inventory-dialog .item-slot { user-select: none; }
 #inventory-dialog .item-slot, #inventory-dialog .item-slot * { -webkit-user-drag: none; }
 #inventory-dialog { width: min(780px, calc(100vw - 24px)); }
@@ -220,7 +229,7 @@
 .inventory-character { display:flex; gap:18px; align-items:stretch; margin-bottom:14px; }
 #inventory-gear { display:grid; grid-template-columns:var(--slot-size,54px); max-width:none; margin:0; }
 #inventory-avatar { display:block; width:130px; height:224px; background:#18191d; border:1px solid #ffffff24; border-radius:5px; }
-.item-ticket-stamp[data-model-icon=true] { width:90%; height:90%; min-height:0; background:transparent center/contain no-repeat; border:0; transform:translate(-50%,-50%); }
+.item-ticket-stamp[data-model-icon=true] { top:50%; width:92%; height:92%; min-height:0; background:transparent center/contain no-repeat; border:0; transform:translate(-50%,-50%); filter:drop-shadow(0 1px 2px rgba(0,0,0,0.45)); }
 @media (max-width:650px) { #inventory-hud { bottom:34px; --slot-size:clamp(24px,6vw,35px); } }
 #inventory-dialog .inventory-layout h3 { font:500 14px/1.2 'Microsoft YaHei UI',system-ui,sans-serif; color:#e1dcd5; }
 #inventory-dialog .inventory-ticket { border-left:1px solid #ffffff1c; }

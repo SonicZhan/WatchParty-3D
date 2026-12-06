@@ -108,4 +108,8 @@ test('real peers share board designs while legacy sword attacks are ignored', {t
   a.send({type:'state',state:{...pose,item:'binoculars',raised:false}});
   const binoDown=(await b.next('state',e=>e.id===a.id && e.state.item==='binoculars' && !e.state.raised)).state;
   assert.equal(binoDown.raised,false);
+  // Team jersey equips on body slot and syncs across peers alongside head/face gear.
+  a.send({type:'gear',gear:{head:'top-hat',face:'sunglasses',body:'team-jersey'}});
+  const geared=(await b.next('gear',e=>e.id===a.id)).gear;
+  assert.deepEqual(geared,{head:'top-hat',face:'sunglasses',body:'team-jersey'});
 });

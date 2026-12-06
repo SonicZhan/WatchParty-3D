@@ -395,7 +395,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       if (peer && typeof m.open === 'boolean') { peer.micOpen = m.open; renderVoiceOverlay(); }
     } else if (m.type === 'support') {
       const peer=peers.get(m.id);
-      if(peer){peer.team=m.team;drawState();}
+      if(peer){peer.team=m.team;audience.setTeam(m.id,m.team);drawState();}
     } else if (m.type === 'avatar-color') {
       const peer = peers.get(m.id);
       if (peer) {

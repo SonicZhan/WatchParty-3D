@@ -100,7 +100,7 @@
     const hips=pivot(rig,0,hipY,0), body=pivot(hips), neck=pivot(body,0,1.19-hipY,0);
     const torso=pivot(body), lowerShell=pivot(neck);
     const jaw=pivot(neck,0,jawY-1.19,-.20);
-    const gearSockets={head:pivot(jaw,0,.34,.20),face:pivot(jaw,0,eyeY-jawY,.49)};
+    const gearSockets={head:pivot(jaw,0,.34,.20),face:pivot(jaw,0,eyeY-jawY,.49),body:pivot(torso,0,0,0)};
     gearSockets.head.scale.setScalar(.88);
     const gearViews={};
     const limbs=[-1,1].map(side=>{
@@ -113,6 +113,8 @@
       const gaze=pivot(eye);
       return {side,leg,knee,arm,elbow,grip,eye,gaze};
     });
+    const sleeveSockets=limbs.map(({arm})=>pivot(arm,0,0,0));
+    let currentTeam=window.cinemaSettings?.get?.().team || 'none';
     const ticketSocket=pivot(root), eyes=new THREE.Vector3(), cameraEyes=new THREE.Vector3();
     const propSocket=pivot(root), secondGrip=new THREE.Vector3();
     const boardHand=pivot(limbs[1].grip);
@@ -204,8 +206,8 @@
     });
     ready.catch(console.error);
     function mountTicketHand(card) {
-      const hand=pivot(card,.132,-.032,.018);
-      hand.scale.setScalar(.45);
+      const hand=pivot(card,.126,-.044,.016);
+      hand.scale.setScalar(.42);
       hand.rotation.set(0,-1.84,-.26);
       loaded.then(parts=>{
         if (!disposed) for (const {id,geometry} of parts)
@@ -259,11 +261,24 @@
         if (gearViews[slot]?.id===id) continue;
         gearViews[slot]?.view?.dispose();
         const item=Object.hasOwn(window.cinemaGear.items,id) && window.cinemaGear.items[id];
-        const view=item?.slot===slot ? window.cinemaGear.create(id) : null;
+        const view=item?.slot===slot ? window.cinemaGear.create(id,{team:currentTeam}) : null;
         gearViews[slot]={id,view};
-        if(view) socket.add(view.root);
+        if(view) {
+          socket.add(view.root);
+          if (slot==='body' && view.sleeves) {
+            view.sleeves.forEach((sl,idx)=>{
+              sl.position.set(0,0,0);
+              sl.rotation.set(0,0,0);
+              sleeveSockets[idx].add(sl);
+            });
+          }
+        }
       }
       if (nameLabel) nameLabel.position.y=gearViews.head?.view ? .96 : .61;
+    }
+    function setTeam(team) {
+      currentTeam=team || 'none';
+      gearViews.body?.view?.setTeam?.(currentTeam);
     }
     function setFirstPerson(on) { firstPerson=on; neck.visible=!on; }
     function getVoiceWorld(target) { return neck.localToWorld(target.set(0,jawY-1.19,.23)); }
@@ -315,39 +330,36 @@
         grip.rotation.x=1.27+.14*Math.sin(stride)*gait;
         if(board) {
           arm.scale.setScalar(1);
-          // Keep the elbows in front of the chest throughout the lift. Raising
-          // them past the head draws the wrists back through the hat brim.
+          // Keep elbows forward of chest and clear of hat brim & jersey while gripping dual handles.
           if(firstPerson) {
-            // The walking lens sits ahead of the face. Reach out from the
-            // shoulder and lift to the lower edge of the level camera view.
-            arm.scale.y=1.58;
-            arm.rotation.set(-1.19-.23*raisedAmount+.33*crouch-side*.035*wave,0,side*.01+.03*wave);
-            elbow.rotation.x=-.29;
+            arm.scale.y=1.48;
+            arm.rotation.set(-1.12-.22*raisedAmount+.30*crouch-side*.03*wave,0,side*.02+.03*wave);
+            elbow.rotation.x=-.28;
           } else {
-            arm.rotation.set(-.96-.92*raisedAmount-side*.09*wave,0,side*.025+.075*wave);
-            elbow.rotation.x=-.38+.13*raisedAmount;
+            arm.rotation.set(-.96-.74*raisedAmount-side*.06*wave,0,side*(.04+.05*wave));
+            elbow.rotation.x=-.28+.10*raisedAmount;
           }
           grip.rotation.x=-arm.rotation.x-elbow.rotation.x;
         } else if(isFlashlight && side<0) {
-          // One-handed right arm aiming the flashlight toward where the player looks.
+          // One-handed right arm aiming the flashlight cleanly outside torso & claws.
           arm.scale.setScalar(1);
           if(firstPerson) {
             arm.rotation.set(-1.26-aimPitch*.55+.22*crouch,0,-.08);
             elbow.rotation.x=-.26;
           } else {
-            arm.rotation.set(-1.16-aimPitch*.72,aimYaw*.45,-.08);
+            arm.rotation.set(-1.14-aimPitch*.68,aimYaw*.45,-.08);
             elbow.rotation.x=-.28;
           }
           grip.rotation.x=1.42;
         } else if(isBinoculars) {
-          // Two-handed pose: relaxed at chest when idle, smoothly lifted right up to eyes when using!
+          // Two-handed pose: clear of torso/jersey at chest when idle, smoothly lifted cleanly in front of eyes!
           arm.scale.setScalar(1);
-          const liftRot=lerp(-.82,-1.68-aimPitch*.38,raisedAmount);
-          const elbowRot=lerp(-.64,-1.18,raisedAmount);
-          const inwardZ=side*lerp(-.14,-.24,raisedAmount);
+          const liftRot=lerp(-.96,-1.62-aimPitch*.36,raisedAmount);
+          const elbowRot=lerp(-.46,-1.06,raisedAmount);
+          const inwardZ=side*lerp(-.12,-.22,raisedAmount);
           arm.rotation.set(liftRot,0,inwardZ);
           elbow.rotation.x=elbowRot;
-          grip.rotation.x=lerp(1.45,2.45,raisedAmount);
+          grip.rotation.x=lerp(1.45,2.42,raisedAmount);
         }
         eye.scale.y=1-.90*Math.max(0,1-Math.abs(time%4.2-3.9)/.085);
       }
@@ -386,7 +398,7 @@
       gazeX=lerp(gazeX,clamp((state.gazeX || 0)+glanceX,-1,1),ease);
       gazeY=lerp(gazeY,clamp((state.gazeY || 0)+glanceY,-1,1),ease);
       for (const {gaze} of limbs) gaze.rotation.set(-.64*gazeY,.72*gazeX,0,'YXZ');
-      toAvatarSpace(limbs[0].grip,ticketSocket.position.set(0,0,.12));
+      toAvatarSpace(limbs[0].grip,ticketSocket.position.set(0,0,.168));
       cardRotation.copy(showTicket).slerp(inspectTicket,inward);
       ticketSocket.quaternion.copy(restTicket).slerp(cardRotation,hold);
       // Keep the contact on the lower edge while turning the paper towards the face.
@@ -396,23 +408,23 @@
         if(isFlashlight) {
           propSocket.visible=true;
           if(firstPerson) {
-            // Sleek lower-right first-person flashlight held comfortably ahead of lens, aimed slightly inward.
+            // Sleek lower-right first-person flashlight held comfortably ahead of lens, clear of torso/arms.
             const fpY=lerp(lerp(eyeY,crouchedEyeY,smoothstep(state.crouch||0,0,1))*size,seatedEyeHeight,sit);
             propSocket.scale.setScalar(size*0.76);
-            propSocket.position.set(-.26*size,fpY-.26*size,.62*size);
+            propSocket.position.set(-.28*size,fpY-.24*size,.56*size);
             propSocket.rotation.set(-aimPitch,clamp(headTurn,-1,1)+aimYaw*.55+.14,0,'YXZ');
           } else {
             propSocket.scale.setScalar(size);
-            toAvatarSpace(limbs[0].grip,propSocket.position.set(0,.02,.08));
+            toAvatarSpace(limbs[0].grip,propSocket.position.set(0,.008,.156));
             propSocket.rotation.set(-aimPitch,clamp(headTurn,-1,1)*.65+aimYaw*.55,0,'YXZ');
           }
         } else if(isBinoculars) {
           propSocket.scale.setScalar(size);
-          // Smoothly glide binoculars from chest hold up to right in front of both eyes!
-          toAvatarSpace(limbs[0].grip,propSocket.position.set(0,0,.05));
-          toAvatarSpace(limbs[1].grip,secondGrip.set(0,0,.05));
+          // Smoothly glide binoculars from chest hold (clear of torso/jersey) up in front of eyes (clear of glasses/eyeballs)!
+          toAvatarSpace(limbs[0].grip,propSocket.position.set(0,0,.162));
+          toAvatarSpace(limbs[1].grip,secondGrip.set(0,0,.162));
           propSocket.position.lerp(secondGrip,.5);
-          toAvatarSpace(jaw,secondGrip.set(0,eyeY-jawY,.46));
+          toAvatarSpace(jaw,secondGrip.set(0,eyeY-jawY,.615));
           propSocket.position.lerp(secondGrip,raisedAmount);
           propSocket.rotation.set(-aimPitch*raisedAmount,clamp(headTurn,-1,1)*raisedAmount,0,'YXZ');
           // Hide barrels in own first-person view once pressed to eyes so twin-circle zoom stays clear.
@@ -420,16 +432,17 @@
         } else {
           propSocket.scale.setScalar(size);
           propSocket.visible=true;
-          toAvatarSpace(limbs[0].grip,propSocket.position.set(0,0,.05));
-          toAvatarSpace(limbs[1].grip,secondGrip.set(0,0,.05));
+          toAvatarSpace(limbs[0].grip,propSocket.position.set(0,0,.162));
+          toAvatarSpace(limbs[1].grip,secondGrip.set(0,0,.162));
           secondGrip.sub(propSocket.position);
           propSocket.position.addScaledVector(secondGrip,.5);
           const yaw=Math.atan2(-secondGrip.z,secondGrip.x);
           const roll=Math.atan2(secondGrip.y,Math.hypot(secondGrip.x,secondGrip.z));
           propSocket.rotation.set(0,yaw,roll,'YXZ');
-          propSocket.rotateX(.12+.09*raisedAmount);
-          // Grip the vertical edges near their tops when looking over the sign.
-          if(firstPerson) propSocket.translateY(-.23*size);
+          propSocket.rotateX(.08+.06*raisedAmount);
+          // Offset slightly forward along board normal so claws grip dual handles without piercing the panel.
+          propSocket.translateZ((.035+.03*raisedAmount)*size);
+          if(firstPerson) { propSocket.translateY(-.20*size); propSocket.translateZ(.05*size); }
         }
       }
         // Use the eye height of the neutral face so speech and blinking cannot shake the camera.
@@ -461,7 +474,7 @@
       propView.getBeamWorld(originOut, dirOut);
       return { active: true, firstPerson };
     }
-    return {root,pingParts,pose,ready,setColor,setGear,setPropDesign,setNameLabel,setFirstPerson,getVoiceWorld,getPropLight,getFlashlightBeam,seatedEyeHeight,ticketSocket,mountTicketHand,dispose,
+    return {root,pingParts,pose,ready,setColor,setTeam,setGear,setPropDesign,setNameLabel,setFirstPerson,getVoiceWorld,getPropLight,getFlashlightBeam,seatedEyeHeight,ticketSocket,mountTicketHand,dispose,
       getEyeLocal:target=>target.copy(eyes),getCameraEyeLocal:target=>target.copy(cameraEyes)};
   };
 })();

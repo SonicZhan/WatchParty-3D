@@ -1,0 +1,106 @@
+[
+  {
+    "slug": "vitality",
+    "team": "Vitality",
+    "base": "#121318",
+    "secondary": "#f6cb1a",
+    "collar": "#f6cb1a",
+    "sleeve": "#181a21"
+  },
+  {
+    "slug": "navi",
+    "team": "NAVI",
+    "base": "#111216",
+    "secondary": "#f7df1e",
+    "collar": "#f7df1e",
+    "sleeve": "#15161b"
+  },
+  {
+    "slug": "spirit",
+    "team": "Team Spirit",
+    "base": "#111518",
+    "secondary": "#2be0a8",
+    "collar": "#2be0a8",
+    "sleeve": "#171c20"
+  },
+  {
+    "slug": "faze",
+    "team": "FaZe",
+    "base": "#141216",
+    "secondary": "#e02437",
+    "collar": "#e02437",
+    "sleeve": "#1b1418"
+  },
+  {
+    "slug": "g2",
+    "team": "G2",
+    "base": "#121216",
+    "secondary": "#e6e8ec",
+    "collar": "#d92836",
+    "sleeve": "#18181e"
+  },
+  {
+    "slug": "mouz",
+    "team": "MOUZ",
+    "base": "#161114",
+    "secondary": "#d91f2a",
+    "collar": "#d91f2a",
+    "sleeve": "#201318"
+  },
+  {
+    "slug": "falcons",
+    "team": "Falcons",
+    "base": "#0e1915",
+    "secondary": "#00c96f",
+    "collar": "#00c96f",
+    "sleeve": "#11221b"
+  },
+  {
+    "slug": "furia",
+    "team": "FURIA",
+    "base": "#101014",
+    "secondary": "#f0f2f5",
+    "collar": "#f0f2f5",
+    "sleeve": "#16171d"
+  },
+  {
+    "slug": "mongolz",
+    "team": "The MongolZ",
+    "base": "#161314",
+    "secondary": "#d49a3a",
+    "collar": "#d49a3a",
+    "sleeve": "#1f1819"
+  },
+  {
+    "slug": "tyloo",
+    "team": "TYLOO",
+    "base": "#1a1013",
+    "secondary": "#cf252c",
+    "collar": "#cf252c",
+    "sleeve": "#251217"
+  },
+  {
+    "slug": "lynnvision",
+    "team": "Lynn Vision",
+    "base": "#12151e",
+    "secondary": "#d99c34",
+    "collar": "#d99c34",
+    "sleeve": "#171d29"
+  },
+  {
+    "slug": "theone",
+    "team": "THE ONE",
+    "base": "#111a2b",
+    "secondary": "#4b9bff",
+    "collar": "#4b9bff",
+    "sleeve": "#152238"
+  },
+  {
+    "slug": "neutral",
+    "team": "none",
+    "base": "#1b1418",
+    "secondary": "#b83244",
+    "collar": "#d9b574",
+    "sleeve": "#24181e"
+  }
+]

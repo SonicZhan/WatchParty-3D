@@ -306,7 +306,7 @@ const server = http.createServer(async(req,res)=>{
       const voiceKey=createHmac('sha256',config.hash).update(viewerId+'\0'+name).digest('hex').slice(0,32);
       const hideIP=data.hideIP===true;
       sessions.set(token,{name,voiceKey,hideIP,team:displayText(data.team,24)||'none',
-        gear:prior?.voiceKey===voiceKey ? prior.gear : {head:null,face:null},
+        gear:prior?.voiceKey===voiceKey ? prior.gear : {head:null,face:null,body:null},
         avatarColor:validColor(data.avatarColor) ? data.avatarColor.toLowerCase() : '#15baa5',until:now+sessionMs,group});
       const cookies=[cookie(req,token,sessionSeconds)];
       if(data.remember===true)cookies.push(cookie(req,issueRemember(name,now),rememberSeconds,true));
@@ -319,7 +319,7 @@ const server = http.createServer(async(req,res)=>{
     const name=route.startsWith(roomPath)?route.slice(roomPath.length):route.slice(1);
     const file=name||'index.html';
     if(!files.has(file) && file!=='assets/cinema/semibot.bin' &&
-      !/^assets\/(?:cinema|tickets)\/[a-zA-Z0-9_-]+\.(?:webp|png|jpg|md)$/.test(file)) return reply(res,404,{error:'not_found'});
+      !/^assets\/(?:cinema|tickets|jerseys)\/[a-zA-Z0-9_-]+\.(?:webp|png|jpg|md|json)$/.test(file)) return reply(res,404,{error:'not_found'});
     const local=path.join(root,file);
     const info=await stat(local);
     const ext=path.extname(file);
@@ -571,10 +571,10 @@ wss.on('connection',(ws,user,show)=>{
       p.avatarColor=user.avatarColor=color;
       broadcast({type:'avatar-color',id:p.id,color});
     }else if(m.type==='gear'){
-      const {head,face}=m.gear || {};
-      if(![null,'top-hat','red-hat'].includes(head) || ![null,'sunglasses'].includes(face)) return;
-      if(head===p.gear.head && face===p.gear.face)return;
-      p.gear=user.gear={head,face};
+      const {head=null,face=null,body=null}=m.gear || {};
+      if(![null,'top-hat','red-hat'].includes(head) || ![null,'sunglasses'].includes(face) || ![null,'team-jersey'].includes(body)) return;
+      if(head===p.gear.head && face===p.gear.face && body===(p.gear.body ?? null))return;
+      p.gear=user.gear={head,face,body};
       broadcast({type:'gear',id:p.id,gear:p.gear});
     }else if(m.type==='prop-design'){
       if(!take(p.designBudget,2,4,performance.now()))return;

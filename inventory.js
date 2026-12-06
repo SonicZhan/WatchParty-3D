@@ -55,8 +55,10 @@
   let focusBeforeOpen = null;
   let opened = false;
   let openedFullscreen = false;
-  let lastWheel = -Infinity;
+  let wheelAccum = 0;
+  let lastWheelTime = -Infinity;
   const modelIcons = new Map();
+  let lastIconTeam = window.cinemaSettings?.get?.().team || 'none';
 
   const kindOf = slot => equipmentSlots[slot - BAG_SIZE];
   const itemAt = slot => ticket && slot === ticketSlot ? 'ticket' : inventory[slot];
@@ -149,11 +151,12 @@
         } else {
           button.tabIndex = active ? 0 : -1;
         }
-        const isModel = Boolean(items[item]);
-        stamp.textContent = isModel ? '' : item ? markOf(item) : kind ? equipment[kind] : '';
+        const hasItem = Boolean(item);
+        const hasIcon = hasItem && modelIcons.has(item);
+        stamp.textContent = hasItem ? '' : kind ? equipment[kind] : '';
         stamp.dataset.item = item || '';
-        stamp.dataset.modelIcon = String(isModel);
-        stamp.style.backgroundImage = isModel && modelIcons.has(item) ? 'url("' + modelIcons.get(item) + '")' : '';
+        stamp.dataset.modelIcon = String(hasItem);
+        stamp.style.backgroundImage = hasIcon ? 'url("' + modelIcons.get(item) + '")' : '';
         stamp.hidden = !item && !kind;
         button.dataset.occupied = String(Boolean(item));
         const position = kind ? equipment[kind] + '装备格' : slot < HOTBAR_SIZE
@@ -249,7 +252,10 @@
       prop.root.scale.multiplyScalar(scale);
       state.pivot.add(prop.root);
     } else if (shownItem) {
-      const cosmetic = window.cinemaGear.create(shownItem);
+      const cosmetic = window.cinemaGear.create(shownItem, {
+        team: window.cinemaSettings?.get?.().team || 'none',
+        onUpdate: scheduleInspector
+      });
       state.gearView = cosmetic;
       state.pivot.add(cosmetic.root);
       cosmetic.ready.then(() => {
@@ -397,7 +403,15 @@
       picked = null;
       renderSlots();
       drag.button.classList.add('item-slot-dragging');
-      dragGhost.textContent = markOf(drag.item);
+      if (modelIcons.has(drag.item)) {
+        dragGhost.textContent = '';
+        dragGhost.dataset.modelIcon = 'true';
+        dragGhost.style.backgroundImage = 'url("' + modelIcons.get(drag.item) + '")';
+      } else {
+        dragGhost.dataset.modelIcon = 'false';
+        dragGhost.style.backgroundImage = '';
+        dragGhost.textContent = markOf(drag.item);
+      }
       dragGhost.hidden = false;
     }
     const target = dropTarget(event);
@@ -493,39 +507,94 @@
     return { slots, interactive };
   });
 
-  async function buildModelIcons() {
+  const ICON_ANGLES = {
+    'top-hat':     { rx: 0.30, ry: -0.46, rz: 0.06, zoom: 2.30 },
+    'red-hat':     { rx: 0.30, ry: -0.46, rz: 0.06, zoom: 2.30 },
+    sunglasses:    { rx: 0.18, ry: -0.48, rz: -0.06, zoom: 2.25 },
+    'team-jersey': { rx: 0.12, ry: -0.26, rz: 0.00, zoom: 2.25 },
+    lightboard:    { rx: 0.10, ry: -0.24, rz: -0.04, zoom: 2.10 },
+    artboard:      { rx: 0.10, ry: -0.24, rz: -0.04, zoom: 2.10 },
+    flashlight:    { rx: 0.36, ry: -0.72, rz: -0.26, zoom: 2.05 },
+    binoculars:    { rx: 0.30, ry: -0.58, rz: 0.04, zoom: 2.20 },
+    ticket:        { rx: 0.10, ry: -0.20, rz: -0.14, zoom: 2.00 }
+  };
+
+  let iconQueue = Promise.resolve();
+  function refreshModelIcons(targetIds) {
     if (!window.THREE) return;
-    let renderer;
-    try { renderer = new THREE.WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:true}); }
-    catch { return; }
-    renderer.setSize(128,128,false);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    const scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight(0xffffff,0x77717a,2));
-    const light = new THREE.DirectionalLight(0xffffff,3);
-    light.position.set(2,3,4); scene.add(light);
-    const camera = new THREE.PerspectiveCamera(35,1,.01,100);
-    for (const id of Object.keys(items)) {
-      const model = window.cinemaGear.create(id);
-      scene.add(model.root);
-      await model.ready;
-      const bounds = new THREE.Box3().setFromObject(model.root);
-      if (!bounds.isEmpty()) {
-        const center=bounds.getCenter(new THREE.Vector3());
-        const size=bounds.getSize(new THREE.Vector3());
-        model.root.position.sub(center);
-        model.root.rotation.y = -.35;
-        camera.position.set(0,0,Math.max(size.x,size.y,size.z)*2.6);
-        camera.lookAt(0,0,0);
-        renderer.render(scene,camera);
-        modelIcons.set(id,renderer.domElement.toDataURL('image/png'));
+    const ids = targetIds || [...Object.keys(items), ...Object.keys(props), ...(ticket ? ['ticket'] : [])];
+    iconQueue = iconQueue.then(async () => {
+      let renderer;
+      try { renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true }); }
+      catch { return; }
+      renderer.setSize(128, 128, false);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      const scene = new THREE.Scene();
+      scene.add(new THREE.HemisphereLight(0xfff8ee, 0x64606b, 2.2));
+      const key = new THREE.DirectionalLight(0xfff2dc, 3.0);
+      key.position.set(2.2, 3.2, 4.0);
+      const rim = new THREE.DirectionalLight(0xaad0ff, 1.3);
+      rim.position.set(-2.5, 1.4, -2.5);
+      scene.add(key, rim);
+      const camera = new THREE.PerspectiveCamera(34, 1, 0.01, 100);
+      const team = window.cinemaSettings?.get?.().team || 'none';
+      const design = window.cinemaPropEditor?.getDesign?.() || { team, art: '' };
+
+      const snapshotObject = (id, rootObj) => {
+        const wrapper = new THREE.Group();
+        wrapper.add(rootObj);
+        scene.add(wrapper);
+        const bounds = new THREE.Box3().setFromObject(rootObj);
+        if (!bounds.isEmpty()) {
+          const center = bounds.getCenter(new THREE.Vector3());
+          const size = bounds.getSize(new THREE.Vector3());
+          rootObj.position.sub(center);
+          const pose = ICON_ANGLES[id] || { rx: 0.18, ry: -0.35, rz: 0, zoom: 2.35 };
+          wrapper.rotation.set(pose.rx, pose.ry, pose.rz, 'YXZ');
+          const rBounds = new THREE.Box3().setFromObject(wrapper);
+          const rSize = rBounds.getSize(new THREE.Vector3());
+          const maxDim = Math.max(rSize.x, rSize.y, rSize.z * 0.7);
+          camera.position.set(0, 0, Math.max(0.05, maxDim * pose.zoom));
+          camera.lookAt(0, 0, 0);
+          renderer.render(scene, camera);
+          modelIcons.set(id, renderer.domElement.toDataURL('image/png'));
+        }
+        scene.remove(wrapper);
+      };
+
+      for (const id of ids) {
+        if (items[id]) {
+          let resolveTex;
+          const texDone = new Promise(r => { resolveTex = r; });
+          const model = window.cinemaGear.create(id, { team, onUpdate: resolveTex });
+          await model.ready;
+          if (id === 'team-jersey') await Promise.race([texDone, new Promise(r => setTimeout(r, 120))]);
+          snapshotObject(id, model.root);
+          model.dispose();
+        } else if (props[id] && window.spectatorProps) {
+          let resolveTex;
+          const texDone = new Promise(r => { resolveTex = r; });
+          const prop = window.spectatorProps.create(id, design, resolveTex);
+          if (id === 'lightboard' || id === 'artboard') {
+            await Promise.race([texDone, new Promise(r => setTimeout(r, 180))]);
+            await new Promise(r => setTimeout(r, 40));
+          }
+          snapshotObject(id, prop.root);
+          prop.dispose();
+        } else if (id === 'ticket' && ticket && window.createTicketProp) {
+          const tp = window.createTicketProp();
+          tp.print(ticket);
+          await Promise.race([tp.ready || Promise.resolve(), new Promise(r => setTimeout(r, 180))]);
+          const tv = tp.cloneView();
+          snapshotObject('ticket', tv);
+          tp.release();
+        }
       }
-      model.dispose();
-    }
-    renderer.dispose();
-    renderSlots();
+      renderer.dispose();
+      renderSlots();
+    }).catch(() => {});
   }
-  void buildModelIcons();
+  refreshModelIcons();
 
   let avatarPreview;
   async function renderAvatarPreview() {
@@ -550,13 +619,26 @@
       camera.lookAt(center);
     }
     const {renderer,scene,model,camera}=avatarPreview;
-    model.setColor(window.cinemaSettings?.get().avatarColor || '#15baa5');
+    const cfg = window.cinemaSettings?.get();
+    model.setColor(cfg?.avatarColor || '#15baa5');
+    model.setTeam(cfg?.team || 'none');
     model.setGear(gear());
     renderer.render(scene,camera);
     setTimeout(() => { if (dialog.open) renderer.render(scene,camera); },300);
   }
   window.addEventListener('cinemagearchange', () => { void renderAvatarPreview(); });
-  window.cinemaSettings?.subscribe(() => { if (dialog.open) void renderAvatarPreview(); });
+  window.cinemaSettings?.subscribe(cfg => {
+    const nextTeam = cfg?.team || 'none';
+    if (nextTeam !== lastIconTeam) {
+      lastIconTeam = nextTeam;
+      if (shownItem === 'team-jersey') {
+        inspector?.gearView?.setTeam?.(nextTeam);
+        scheduleInspector();
+      }
+      refreshModelIcons(['team-jersey']);
+    }
+    if (dialog.open) void renderAvatarPreview();
+  });
 
   function open() {
     if (!enabled || stage.classList.contains('focused') || document.querySelector('dialog[open]')) return;
@@ -604,6 +686,7 @@
   });
   propAction.addEventListener('click', () => edit(itemAt(inspectedSlot)));
   window.addEventListener('cinemapropdesignchange', event => {
+    refreshModelIcons(['lightboard', 'artboard']);
     if (!props[shownItem]) return;
     inspector?.gearView?.setDesign?.(event.detail);
     scheduleInspector();
@@ -734,9 +817,21 @@
     if (!enabled || !event.deltaY || event.ctrlKey || stage.classList.contains('focused') || document.querySelector('dialog[open]')) return;
     if (!event.target.closest?.('#game, #inventory-hud') && document.pointerLockElement !== canvas) return;
     event.preventDefault();
-    if (event.timeStamp - lastWheel < 70) return;
-    lastWheel = event.timeStamp;
-    select((selected + Math.sign(event.deltaY) + HOTBAR_SIZE) % HOTBAR_SIZE);
+    const now = event.timeStamp || performance.now();
+    const raw = event.deltaMode === 1 ? event.deltaY * 40 : event.deltaMode === 2 ? event.deltaY * 120 : event.deltaY;
+    if (now - lastWheelTime > 220 || (wheelAccum && Math.sign(raw) !== Math.sign(wheelAccum))) wheelAccum = 0;
+    lastWheelTime = now;
+    wheelAccum += raw;
+    const STEP = 75;
+    let steps = Math.trunc(wheelAccum / STEP);
+    if (steps === 0 && Math.abs(raw) >= 40) {
+      steps = Math.sign(raw);
+      wheelAccum = 0;
+    } else if (steps !== 0) {
+      if (Math.abs(steps) === 1 && Math.abs(raw) <= 135) wheelAccum = 0;
+      else wheelAccum -= steps * STEP;
+    }
+    if (steps !== 0) select(((selected + steps) % HOTBAR_SIZE + HOTBAR_SIZE) % HOTBAR_SIZE);
   }, { passive: false });
 
   window.ticketInventory = {
@@ -761,6 +856,7 @@
         message.textContent = '';
       }
       ticket = next;
+      if (ticket) refreshModelIcons(['ticket']);
       renderTicket();
       renderSlots();
       emitChange();

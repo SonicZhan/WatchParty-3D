@@ -81,6 +81,8 @@ node --test server/huya-live.test.mjs server/room.test.mjs server/room-admin.tes
 | **B 站直播弹幕与打包依赖** | `bilibili-live-danmaku`、`@floating-live/cookies`、`protobufjs`、`pako`、`long`、`md5` 等 | MIT / BSD-3-Clause / Apache-2.0 / Zlib | `server/BILI-DANMU-LICENSE.txt` |
 | **UI 按钮与滑块控件** | [Uiverse](https://uiverse.io/) (`Voxybuns/lucky-fireant-71`、`satisshTechie/sharp-hound-14`) | MIT | `vendor/uiverse/LICENSE`, `vendor/uiverse/README.md` |
 | **手电筒体积光锥着色器思路** | 参考 `threex.volumetricspotlight` / John Chapman Volumetric Spotlight | MIT | `spectator-props.js` |
+| **双路解说帧对齐功能灵感** | 参考 [Fy1ng/Fy1Sync](https://github.com/Fy1ng/Fy1Sync)（官方画面+主播解说自动对齐延迟思路；本项目以 Node.js + Canvas 独立实现，未复用其源码） | GPL-3.0-or-later（仅思路参考） | `server/commentary-align.mjs`, `bili-commentary.js` |
+| **解说服务媒体命令行工具** | [FFmpeg](https://ffmpeg.org/) & [Streamlink](https://streamlink.github.io/)（独立解说容器调用） | LGPL/GPL / BSD-2-Clause | `server/Commentary.Dockerfile` |
 | **影厅 PBR 织物与木纹贴图** | [ambientCG](https://ambientcg.com/) (`Fabric 026`、`Fabric 028`、`Wood 028`, Lennart Demes) | CC0 1.0 | `assets/cinema/README.md` |
 | **角色饰品 3D 模型** | [Poly Pizza](https://poly.pizza/) (`Top hat` by Poly by Google; `Glasses` by iPoly3D) | CC BY 3.0 / CC0 1.0 | `assets/gear/README.md` |
 

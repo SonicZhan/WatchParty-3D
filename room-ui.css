@@ -413,7 +413,8 @@ body:has(#settings-dialog[open]) #stage > :not(#game,#broadcast-layer,#settings-
 .settings-keycap { padding:3px 7px; white-space:nowrap; color:var(--ink); background:#fff6e9; border:1px solid #a6937f; }
 .settings-binding[aria-pressed=true] .settings-keycap { color:#fff6e9; background:var(--red); }
 .settings-quiet { min-height:44px; border:0; background:none; text-decoration:underline; text-underline-offset:3px; color:var(--quiet); }
-#open-room-admin { white-space:nowrap; }
+#open-room-admin, #settings-cancel-auto-login { white-space:nowrap; }
+#settings-cancel-auto-login:disabled { opacity:.45; text-decoration:none; cursor:default; }
 #room-admin-dialog form:not([hidden]) {
   display:grid;
   grid-template-columns:minmax(0, 1fr) auto;
@@ -539,7 +540,7 @@ body:has(#settings-dialog[open]) #stage > :not(#game,#broadcast-layer,#settings-
   .settings-peer img { width:19px; height:auto; }
   #settings-controls .settings-group:nth-child(2),#settings-team-panel { padding:0; }
   #settings-bindings { grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 12px; font-size:13px; }
-  .settings-footer { position:static; flex-shrink:0; padding:8px 16px 12px; border-top:1px solid var(--hairline); background:var(--paper); }
+  .settings-footer { position:static; flex-shrink:0; flex-wrap:wrap; padding:8px 16px 12px; border-top:1px solid var(--hairline); background:var(--paper); }
   #settings-dialog .uiverse-push { min-width:100px; }
   #settings-dialog .uiverse-push-face { min-height:44px; font-size:18px; }
 }

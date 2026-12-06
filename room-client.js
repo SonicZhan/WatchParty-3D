@@ -74,6 +74,10 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   let micDecision = null, leavingPage = false, modeRevision = 0;
   const lastNameKey = 'cinema-last-name';
   const autoRoomKey = roomId => 'cinema-auto-room:' + location.origin + '|' + roomId;
+  const promptLoginKey = roomId => 'cinema-prompt-login:' + location.origin + '|' + roomId;
+  const REMEMBERED_MASK = '••••••••';
+  const passwordInput = el('room-password');
+  const cancelAutoLoginBtn = el('settings-cancel-auto-login');
   function readAutoRoom(roomId) {
     try {
       const raw = localStorage.getItem(autoRoomKey(roomId));
@@ -81,12 +85,80 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     } catch { return null; }
   }
   function saveAutoRoom(roomId, data) {
-    try { localStorage.setItem(autoRoomKey(roomId), JSON.stringify(data)); } catch {}
+    try {
+      localStorage.setItem(autoRoomKey(roomId), JSON.stringify(data));
+      localStorage.removeItem(promptLoginKey(roomId));
+    } catch {}
   }
   function clearAutoRoom(roomId) {
     if (!roomId) return;
     try { localStorage.removeItem(autoRoomKey(roomId)); } catch {}
   }
+  function hasPromptLogin(roomId) {
+    if (!roomId) return false;
+    try { return localStorage.getItem(promptLoginKey(roomId)) === '1'; } catch { return false; }
+  }
+  function setPromptLogin(roomId, enabled) {
+    if (!roomId) return;
+    try {
+      if (enabled) localStorage.setItem(promptLoginKey(roomId), '1');
+      else localStorage.removeItem(promptLoginKey(roomId));
+    } catch {}
+  }
+  function hasJoinedHere(roomId) {
+    if (!roomId) return false;
+    try { return Boolean(sessionStorage.getItem('cinema-joined-' + roomId)); } catch { return false; }
+  }
+  function applyRememberedPasswordMask(rememberedName) {
+    if (!passwordInput) return;
+    passwordInput.required = !rememberedName;
+    if (rememberedName) {
+      passwordInput.placeholder = '已记住，可直接进入或重新输入';
+      if (!passwordInput.value && passwordInput.dataset.userEdited !== '1') {
+        passwordInput.value = REMEMBERED_MASK;
+        passwordInput.dataset.rememberedMask = '1';
+      }
+    } else {
+      passwordInput.placeholder = '输入房主提供的密码';
+      if (passwordInput.dataset.rememberedMask === '1') {
+        passwordInput.value = '';
+        delete passwordInput.dataset.rememberedMask;
+      }
+    }
+  }
+  passwordInput?.addEventListener('focus', () => {
+    if (passwordInput.dataset.rememberedMask === '1') passwordInput.select();
+  });
+  passwordInput?.addEventListener('input', () => {
+    delete passwordInput.dataset.rememberedMask;
+    passwordInput.dataset.userEdited = '1';
+  });
+  function syncCancelAutoLoginButton() {
+    if (!cancelAutoLoginBtn) return;
+    if (!roomInfo || soloServer()) {
+      cancelAutoLoginBtn.hidden = true;
+      return;
+    }
+    const active = !hasPromptLogin(roomInfo.roomId) && (Boolean(readAutoRoom(roomInfo.roomId)) || hasJoinedHere(roomInfo.roomId));
+    cancelAutoLoginBtn.hidden = false;
+    cancelAutoLoginBtn.disabled = !active;
+    cancelAutoLoginBtn.textContent = active ? '取消免密登录' : '已取消免密登录';
+  }
+  cancelAutoLoginBtn?.addEventListener('click', () => {
+    if (!roomInfo || cancelAutoLoginBtn.disabled) return;
+    clearAutoRoom(roomInfo.roomId);
+    setPromptLogin(roomInfo.roomId, true);
+    try { sessionStorage.removeItem('cinema-joined-' + roomInfo.roomId); } catch {}
+    const rememberBox = el('room-remember');
+    if (rememberBox) rememberBox.checked = false;
+    syncCancelAutoLoginButton();
+    const saveStatus = el('settings-save-status');
+    if (saveStatus) {
+      saveStatus.textContent = '已取消免密登录，下次打开将弹出登录框（仍预填账号密码）';
+      saveStatus.setAttribute('data-visible', '');
+    }
+  });
+  document.addEventListener('cinema-settings-open', syncCancelAutoLoginButton);
   function getViewerId() {
     try {
       const id = localStorage.getItem('cinema-viewer-id') || crypto.randomUUID();
@@ -127,6 +199,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       sessionStorage.setItem('cinema-joined-' + info.roomId, hideIP ? 'private' : '1');
       localStorage.setItem(lastNameKey, rememberedName);
     } catch {}
+    syncCancelAutoLoginButton();
     const savedMic = savedMicChoice(info.roomId);
     if (savedMic === 'open-muted') voice.setMode('open', {startMuted: true});
     else if (savedMic === 'open' || savedMic === 'ptt' || savedMic === 'off') voice.setMode(savedMic);
@@ -250,7 +323,14 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   hideInput.disabled = !voice.supportsIPPrivacy;
   function show() {
     voice.setPtt(false);
-    if (!selfId && !dialog.open) readProfile();
+    if (!selfId && !dialog.open) {
+      readProfile();
+      if (roomInfo) {
+        const rememberBox = el('room-remember');
+        if (rememberBox) rememberBox.checked = !hasPromptLogin(roomInfo.roomId);
+        applyRememberedPasswordMask(roomInfo.rememberedName);
+      }
+    }
     if (!dialog.open) dialog.showModal();
     if (document.pointerLockElement) document.exitPointerLock();
     window.dispatchEvent(new Event('room-panel-open'));
@@ -514,9 +594,18 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     if (!info.roomId) throw Error('无法读取房间号');
     roomInfo = info;
     if (!selfId) applyRoomChannel(info.channel);
-    const password = el('room-password');
-    password.required = !info.rememberedName;
-    password.placeholder = info.rememberedName ? '已记住，留空即可加入' : '';
+    if (!dialog.open) {
+      applyRememberedPasswordMask(info.rememberedName);
+      const rememberBox = el('room-remember');
+      if (rememberBox) rememberBox.checked = !hasPromptLogin(info.roomId);
+    } else if (passwordInput) {
+      passwordInput.required = !info.rememberedName;
+      if (!info.rememberedName && passwordInput.dataset.rememberedMask === '1') {
+        passwordInput.value = '';
+        delete passwordInput.dataset.rememberedMask;
+        passwordInput.placeholder = '输入房主提供的密码';
+      }
+    }
     el('room-forget').hidden = !info.rememberedName;
     const nameInput = el('room-name-input');
     if (!nameInput.value) {
@@ -528,6 +617,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       }
     }
     el('room-code').textContent = 'NFT1 · 房间 ' + info.roomId;
+    syncCancelAutoLoginButton();
     return info;
   }
   function connect() {
@@ -583,10 +673,11 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       const info = await discover();
       const name = el('room-name-input').value.trim();
       const viewerId = getViewerId();
-      const remember=el('room-remember').checked;
+      const autoLogin = el('room-remember').checked;
+      const rememberPayload = autoLogin || Boolean(info.rememberedName);
       const hideIP=hideInput.checked;
       if (hideIP && !voice.supportsIPPrivacy) throw Error('请刷新页面以加载 IP 隐私保护。');
-      const password=el('room-password').value;
+      const password = passwordInput.dataset.rememberedMask === '1' ? '' : passwordInput.value;
       const teamName=(teamInput.value === customOption ? customInput.value : teamInput.value).normalize('NFKC').trim();
       const avatarColor=colorInput.value;
       if (!teamName || [...teamName].length>24 || /[\p{Cc}\p{Cf}]/u.test(teamName)) throw Error('请选择支持战队，或选择中立观众。');
@@ -597,7 +688,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         try { localStorage.setItem('cinema-hide-ip','1'); } catch {}
       }
       const response = await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({roomId:info.roomId, name, viewerId, password, remember, hideIP, team:teamName, avatarColor})});
+        body:JSON.stringify({roomId:info.roomId, name, viewerId, password, remember:rememberPayload, hideIP, team:teamName, avatarColor})});
       if (!response.ok) {
         const messages={400:'请填入有效昵称。',401:'房间密码不正确。',409:'房间已满。',429:'尝试过于频繁，请稍后再试。'};
         throw Error(messages[response.status] || '登录失败，请稍后再试。');
@@ -606,19 +697,26 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       requirePrivacy = hideIP;
       settings.setAdmission(teamName, avatarColor);
       try { localStorage.setItem(lastNameKey, name); } catch {}
-      if (remember) saveAutoRoom(info.roomId, { name, hideIP });
-      else clearAutoRoom(info.roomId);
-      el('room-password').value='';
+      if (autoLogin) saveAutoRoom(info.roomId, { name, hideIP });
+      else {
+        clearAutoRoom(info.roomId);
+        setPromptLogin(info.roomId, true);
+      }
+      passwordInput.value='';
+      delete passwordInput.dataset.rememberedMask;
+      delete passwordInput.dataset.userEdited;
       const verified=await discover();
       if (!verified.authenticated) throw Error('浏览器未保留登录 Cookie，请允许此网站使用 Cookie 后再加入。');
-      if (remember && verified.rememberedName!==name.normalize('NFKC')) notify('本次登录成功，但此设备未保存本次房间登录。');
-      if (!remember && verified.rememberedName) notify('本次登录成功，但浏览器仍保留本房登录，可在房间菜单中再次清除。');
+      if (rememberPayload && verified.rememberedName!==name.normalize('NFKC')) notify('本次登录成功，但此设备未保存本次房间登录。');
+      if (!rememberPayload && verified.rememberedName) notify('本次登录成功，但浏览器仍保留本房登录，可在房间菜单中再次清除。');
       if (leavingPage) return;
       try {
         sessionStorage.removeItem('cinema-name');
         sessionStorage.removeItem('cinema-admission-mic-'+info.roomId);
-        sessionStorage.setItem('cinema-joined-'+info.roomId,hideIP ? 'private' : '1');
+        if (autoLogin) sessionStorage.setItem('cinema-joined-'+info.roomId,hideIP ? 'private' : '1');
+        else sessionStorage.removeItem('cinema-joined-'+info.roomId);
       } catch {}
+      syncCancelAutoLoginButton();
       if (!hideIP) {
         try { localStorage.removeItem('cinema-hide-ip'); } catch {}
       }
@@ -657,6 +755,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     intent=false; connectionEpoch++;
     clearAutoRoom(roomInfo?.roomId);
     try {sessionStorage.removeItem('cinema-joined-'+roomInfo.roomId);} catch {}
+    syncCancelAutoLoginButton();
     clearTimeout(timer); socket?.close(); socket=null;
     voice.setMode('off'); reset();
     try {
@@ -672,8 +771,14 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       const response=await fetch('/api/forget-login',{method:'POST'});
       if (!response.ok || (await discover()).rememberedName) throw Error();
       clearAutoRoom(roomInfo?.roomId);
-      try {sessionStorage.removeItem('cinema-name');} catch {}
-      el('room-password').value='';
+      setPromptLogin(roomInfo?.roomId, false);
+      try {sessionStorage.removeItem('cinema-name'); sessionStorage.removeItem('cinema-joined-'+roomInfo?.roomId);} catch {}
+      passwordInput.value='';
+      delete passwordInput.dataset.rememberedMask;
+      delete passwordInput.dataset.userEdited;
+      passwordInput.required=true;
+      passwordInput.placeholder='输入房主提供的密码';
+      syncCancelAutoLoginButton();
       status('已忘记本房登录，下次加入需要重新输入密码。');
     } catch {status('未能确认清除本房登录，请重试。');}
     finally {button.disabled=false;}
@@ -774,9 +879,10 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     if (leavingPage) return;
     let joinedHere;
     try {joinedHere=sessionStorage.getItem('cinema-joined-'+info.roomId);} catch {}
-    const autoRoom = readAutoRoom(info.roomId);
+    const promptLogin = hasPromptLogin(info.roomId);
+    const autoRoom = promptLogin ? null : readAutoRoom(info.roomId);
     requirePrivacy = joinedHere === 'private' || Boolean(autoRoom?.hideIP) || hideInput.checked;
-    if (info.authenticated && (joinedHere || autoRoom)) {
+    if (!promptLogin && info.authenticated && (joinedHere || autoRoom)) {
       let saved;
       try { saved = sessionStorage.getItem('cinema-admission-mic-'+info.roomId) || savedMicChoice(info.roomId); } catch {}
       if (['off','ptt','open','open-muted'].includes(saved) && !savedMicChoice(info.roomId)) saveMicChoice(info.roomId,saved);
@@ -787,7 +893,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       if (!leavingPage) {intent=true;connect();}
       return;
     }
-    if (!info.authenticated && info.rememberedName && autoRoom) {
+    if (!promptLogin && !info.authenticated && info.rememberedName && autoRoom) {
       const joined = await attemptAutoLogin(info, autoRoom).catch(() => false);
       if (joined || leavingPage) return;
     }

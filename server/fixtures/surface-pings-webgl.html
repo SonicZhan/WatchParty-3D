@@ -1,0 +1,176 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Surface ping WebGL fixture</title>
+<pre id="report"></pre>
+<script src="../../vendor/three.min.js"></script>
+<script src="../../auditorium.js"></script>
+<script src="../../lounge.js"></script>
+<script src="../../broadcast.js"></script>
+<script src="../../pings.js"></script>
+<script>
+const report = document.getElementById('report');
+
+function measureSurfacePings() {
+  const size = 288;
+  const renderer = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true});
+  const canvas = renderer.domElement;
+  renderer.setSize(size, size);
+  document.body.append(canvas);
+  const gl = renderer.getContext();
+  const vector = (x,y,z) => new THREE.Vector3(x,y,z);
+  const results = {};
+
+  function readPixels(scene, camera) {
+    renderer.render(scene, camera);
+    const pixels = new Uint8Array(size * size * 4);
+    gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    return pixels;
+  }
+
+  function sample(name, {slope, hall, side, wall, back, reverse, singleSide, thick} = {}) {
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x404040);
+    scene.add(new THREE.AmbientLight(0xaaaaaa));
+    const sender = new THREE.PerspectiveCamera(45, 1, .01, 85);
+    const target = vector(0,0,0);
+    sender.position.set(0, 0, reverse ? -4 : 4);
+
+    let surfaces, broadcast;
+    if (hall) {
+      const {screen,seats} = buildLounge(scene);
+      surfaces = screen.parent;
+      if (hall.startsWith('screen')) {
+        const frame = document.createElement('iframe');
+        let video;
+        if (hall==='screenGpu') {
+          video=document.createElement('canvas');
+          video.width=video.videoWidth=160; video.height=video.videoHeight=90;
+          video.readyState=video.HAVE_CURRENT_DATA=2; video.currentSrc='fixture';
+          video.getContext('2d').fillRect(0,0,160,90);
+          Object.defineProperty(video,'tagName',{value:'VIDEO'});
+        }
+        broadcast=createBroadcastSurface({screen,camera:sender,renderer,stage:document.body,canvas,frame:video || frame});
+        target.copy(screen.position); target.x+=7;
+        sender.position.copy(target); sender.position.z+=3;
+        sender.lookAt(target); broadcast.render();
+        if (screen.material.visible !== !!video) throw Error('Wrong screen mode '+hall);
+      } else if (hall === 'chair') {
+        const chair = seats.find(seat => seat.label === 'G18');
+        target.set(chair.x, chair.baseY + .49, chair.z);
+        sender.position.set(chair.x, chair.baseY + 1.02, chair.z + .625);
+      } else {
+        target.set(0, 0, 1);
+        sender.position.set(0, 2.25, 2.7);
+      }
+    } else {
+      surfaces = new THREE.Group();
+      const surface = new THREE.Mesh(
+        thick ? new THREE.BoxGeometry(16, 16, .12) : new THREE.PlaneGeometry(16, 16),
+        new THREE.MeshBasicMaterial({color:0x404040, side:singleSide ? THREE.FrontSide : THREE.DoubleSide})
+      );
+      if (slope) surface.rotation.y = THREE.MathUtils.degToRad(slope);
+      if (thick) surface.position.z = -.06;
+      surfaces.add(surface);
+      scene.add(surfaces);
+    }
+
+    sender.lookAt(target);
+    const outgoing = createSurfacePings({scene, surfaces, camera:sender, canvas, broadcast});
+    const point = outgoing.hit();
+    if (broadcast && !point?.screen) throw Error('Missed screen '+hall);
+    const receiver = sender.clone();
+
+    if (back) {
+      receiver.position.z *= -1;
+      receiver.lookAt(target);
+    }
+    if (side) {
+      receiver.position.x += .31;
+      if (hall === 'floor') receiver.position.set(.44, 2.1, 5.4);
+      receiver.lookAt(point.x, point.y, point.z);
+    }
+    if (wall) {
+      const occluder = new THREE.Mesh(
+        new THREE.BoxGeometry(3, 3, wall === 'corner' ? .015 : .1),
+        new THREE.MeshBasicMaterial({color:0x303030})
+      );
+      occluder.position.set(wall === 'full' ? 0 : 1.5, 0, 1);
+      if (wall === 'corner') {
+        occluder.rotation.z = .68;
+        occluder.position.set(1.181, .960, .105);
+      }
+      if (wall === 'retreat') {
+        receiver.position.x = 2;
+        receiver.lookAt(target);
+      }
+      surfaces.add(occluder);
+    }
+
+    const incoming = createSurfacePings({scene, surfaces, camera:receiver, canvas, broadcast});
+    const before = readPixels(scene, receiver);
+    const mark = {id:1, playerId:'sender', point, remainingMs:5000};
+    incoming.add(JSON.parse(JSON.stringify(mark)), 100);
+    incoming.update(100);
+    const after = readPixels(scene, receiver);
+    const pixels = {total:0, left:0, right:0, top:0, bottom:0};
+    for (let channel = 1; channel < after.length; channel += 4) {
+      if (after[channel] - before[channel] < 10) continue;
+      const pixel = (channel - 1) / 4;
+      pixels.total++;
+      pixels[pixel % size < size / 2 ? 'left' : 'right']++;
+      pixels[Math.floor(pixel / size) < size / 2 ? 'bottom' : 'top']++;
+    }
+    results[name] = pixels;
+    incoming.clear();
+  }
+
+  sample('screenGpu',{hall:'screenGpu'});
+  sample('screenDom',{hall:'screenDom'});
+  sample('flat');
+  sample('slope', {slope:72});
+  sample('chair', {hall:'chair'});
+  sample('chairSide', {hall:'chair', side:true});
+  sample('floor', {hall:'floor'});
+  sample('floorFar', {hall:'floor', side:true});
+  sample('edge', {wall:'edge'});
+  sample('corner', {wall:'corner'});
+  sample('wall', {wall:'full'});
+  sample('back', {back:true});
+  sample('backSingleSide', {back:true, singleSide:true});
+  sample('reverseSameSide', {reverse:true});
+  sample('reverseOpposite', {reverse:true, back:true});
+  sample('thickWall', {thick:true, back:true});
+  sample('retreated', {wall:'retreat'});
+  const theater=new THREE.Scene(), {screen}=buildLounge(theater);
+  const container=document.createElement('div'), video=document.createElement('video');
+  container.style.cssText='position:fixed;left:0;top:0;width:400px;height:240px';
+  video.style.cssText='position:absolute;left:0;top:0;width:400px;height:240px';
+  container.append(video); document.body.append(container);
+  for (const [key,value] of Object.entries({readyState:2,videoWidth:800,videoHeight:800}))
+    Object.defineProperty(video,key,{value});
+  const camera=new THREE.PerspectiveCamera();
+  const broadcast=createBroadcastSurface({screen,camera,renderer,stage:container,canvas,frame:video});
+  const focused=createSurfacePings({scene:theater,surfaces:screen.parent,camera,canvas,broadcast});
+  if (broadcast.focusedHit(40,120)) throw Error('Focused letterbox accepted a mark');
+  const point=broadcast.focusedHit(140,60);
+  if (!point?.screen || Math.abs(point.x-screen.position.x+screen.geometry.parameters.height/4)>1e-6)
+    throw Error('Focused pixel did not map to the screen');
+  focused.add({id:1,playerId:'a',point,remainingMs:5000},0);
+  focused.add({id:2,playerId:'b',point:{x:0,y:0,z:0},remainingMs:5000},0);
+  focused.updateFocused(2500,container);
+  const [indicator,...others]=container.querySelectorAll('.screen-ping');
+  if (!indicator || others.length || indicator.hidden || indicator.style.left!=='140px' ||
+      indicator.style.top!=='60px' || indicator.style.opacity!=='0.5') throw Error('Focused remote mark projected incorrectly');
+  focused.updateFocused(5000,container);
+  if (container.querySelector('.screen-ping')) throw Error('Focused mark failed to expire');
+  container.remove();
+  renderer.dispose();
+  return results;
+}
+
+try {
+  report.textContent = JSON.stringify(measureSurfacePings());
+} catch (error) {
+  report.textContent = JSON.stringify({error:error.message});
+}
+</script>

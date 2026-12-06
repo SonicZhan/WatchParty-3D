@@ -1,0 +1,638 @@
+import http from 'node:http';
+import { isIP } from 'node:net';
+import vm from 'node:vm';
+import { createReadStream, readFileSync } from 'node:fs';
+import { readFile, mkdir, link, unlink, writeFile, stat, rename } from 'node:fs/promises';
+import { createHmac, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+import { brotliCompress as brotliCb, gzip as gzipCb, constants as zlibConstants } from 'node:zlib';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer, WebSocket } from 'ws';
+import { createWatchRelay } from './watch-relay.mjs';
+import { createProgrammeClockRoute } from './programme-clock.mjs';
+import { resolvePglLive } from './pgl-live.mjs';
+import { createHuyaProgrammeResolver } from './huya-live.mjs';
+import { createRoomAdmin } from './room-admin.mjs';
+import { createHuyaDanmu } from './huya-danmu.mjs';
+import { resolveBiliAdvent, createBiliDanmu } from './bili-advent.mjs';
+
+const directory = path.dirname(fileURLToPath(import.meta.url));
+const commentaryPort = Number(process.env.COMMENTARY_PORT || 41733);
+const root = path.resolve(directory, '..');
+const derive = promisify(scrypt);
+const brotliCompress = promisify(brotliCb);
+const gzipCompress = promisify(gzipCb);
+const compressibleExt = new Set(['.html','.css','.js','.mjs','.json','.md','.txt','.wasm','.bin']);
+const compressedCache = new Map();
+async function compressedAsset(file, local, info, encoding) {
+  const key = encoding + ':' + file;
+  const cached = compressedCache.get(key);
+  if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.data;
+  const raw = await readFile(local);
+  const data = encoding === 'br'
+    ? await brotliCompress(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } })
+    : await gzipCompress(raw, { level: 6 });
+  if (compressedCache.size >= 128) compressedCache.delete(compressedCache.keys().next().value);
+  compressedCache.set(key, { mtimeMs: info.mtimeMs, size: info.size, data });
+  return data;
+}
+const dataDir = path.resolve(process.env.ROOM_DATA_DIR || path.join(directory, '.local'));
+const resolveHuyaProgramme = createHuyaProgrammeResolver(fetch, Date.now, {
+  readManualSource: () => readFile(path.join(dataDir, 'huya-live-url'), 'utf8'),
+});
+const configFile = path.join(dataDir, 'room.json');
+const capacity = 12;
+const port = Number(process.env.ROOM_PORT || 41732);
+const publicOrigin = process.env.ROOM_PUBLIC_URL ? new URL(process.env.ROOM_PUBLIC_URL).origin : null;
+if (publicOrigin && !publicOrigin.startsWith('https://')) throw Error('ROOM_PUBLIC_URL requires HTTPS');
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid ROOM_PORT');
+
+async function roomConfig() {
+  try { return JSON.parse(await readFile(configFile, 'utf8')); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; }
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+  const id = process.env.ROOM_ID || String(randomInt(10000000, 100000000));
+  if (!/^[0-9]{6,12}$/.test(id)) throw Error('ROOM_ID must be 6–12 digits');
+  const generated = !process.env.ROOM_PASSWORD;
+  const password = process.env.ROOM_PASSWORD || randomBytes(15).toString('base64url');
+  if (password.length < 8 || Buffer.byteLength(password) > 256) throw Error('Password must have 8 characters or more, up to 256 bytes');
+  const salt = randomBytes(16).toString('hex');
+  const hash = (await derive(password, salt, 32)).toString('hex');
+  const config = { version:1, id, salt, hash };
+  // A generated password is available only to the host via --show-login.
+  if (generated) config.ownerPassword = password;
+  const temp = configFile + '.' + randomUUID() + '.tmp';
+  await writeFile(temp, JSON.stringify(config), { flag:'wx', mode:0o600 });
+  try { await link(temp, configFile); }
+  catch (e) { if (e.code !== 'EEXIST') throw e; }
+  finally { await unlink(temp); }
+  return JSON.parse(await readFile(configFile, 'utf8'));
+}
+const config = await roomConfig();
+const roomPath = '/r/' + config.id + '/';
+const showFile = path.join(dataDir, 'show.json');
+const defaultShow = {showName:'电竞赛事直播', showNumber:'001'};
+function displayText(value, max) {
+  if(typeof value !== 'string') return '';
+  const text = value.normalize('NFKC').trim();
+  return Array.from(text).length <= max && !/[\p{Cc}\p{Cf}]/u.test(text) ? text : '';
+}
+function currentShow() {
+  try {
+    const value = JSON.parse(readFileSync(showFile, 'utf8'));
+    if (!displayText(value.showName,80) || !displayText(value.showNumber,24)) throw Error('Invalid show.json');
+    return value;
+  } catch(error) {
+    if(error.code === 'ENOENT') return defaultShow;
+    throw error;
+  }
+}
+if(process.argv[2] === '--set-show') {
+  const showName = displayText(process.argv[3],80);
+  const showNumber = displayText(process.argv[4] ?? currentShow().showNumber,24);
+  if(!showName || !showNumber || process.argv.length > 5) throw Error('Usage: node room.mjs --set-show "Show name" ["Show number"]');
+  const temp = showFile + '.' + randomUUID() + '.tmp';
+  await writeFile(temp,JSON.stringify({showName,showNumber}),{flag:'wx',mode:0o600});
+  await rename(temp,showFile);
+  console.log(JSON.stringify(currentShow()));
+  process.exit(0);
+}
+if (process.argv.includes('--show-login')) {
+  console.log(JSON.stringify({roomId:config.id, url:(publicOrigin || 'http://127.0.0.1:' + port) + roomPath,
+    password:config.ownerPassword || '(supplied by host during setup)'}, null, 2));
+  process.exit(0);
+}
+const iceServers = JSON.parse(process.env.ROOM_ICE_SERVERS || '[]');
+if (!Array.isArray(iceServers) || iceServers.some(s => !s || ![s.urls].flat().every(u=>typeof u==='string' && /^(stun|turn|turns):/.test(u)))) throw Error('Invalid ROOM_ICE_SERVERS');
+const files = new Set(['index.html','room.css','room-ui.css','avatar.js','auditorium.js','lounge.js','programme-clock.js',
+  'watch-sync.js','watch-controls.js','huya-source.html','huya-source.js','huya-programme.js','huya-danmu.js','bili-programme.js','bili-commentary.js','bili-advent.js',
+  'vendor/hls-1.6.13.min.js','vendor/HLS-LICENSE.txt','vendor/flv-1.6.2.min.js','vendor/FLV-LICENSE.txt','pgl-playlist.js','settings.js','pings.js','assets/audio/codex-complete.wav',
+  'anime-ui.js','vendor/anime-waapi-4.5.0.js','vendor/ANIMEJS-LICENSE.md','vendor/uiverse/README.md','vendor/uiverse/LICENSE',
+  ...['paper.webp','title.png','headset.png','match.png','members.png','controls.png','team.png','audio.png','done.png'].map(name=>'vendor/ticket/'+name),
+  'spectator-props.js','spectator-editor.js','movement.js','gear-model.js','assets/gear/README.md','assets/gear/top-hat.json','assets/gear/sunglasses.json','cinema-visuals.js','ticket-model.js','inventory.js','inventory.css','broadcast.js','game.js','seat-map.js','seat-navigation.js','speech.js','room-client.js','peers.js','voice.js','voice-worklet.js','noise.js','room-chat.js','room-chat.css','vendor/noise/rnnoise.wasm','vendor/noise/workletProcessor.js','vendor/noise/LICENSE','vendor/noise/SHIGUREDO-LICENSE.txt','vendor/noise/RNNOISE-LICENSE.txt','vendor/uiverse/CHAT-LICENSE','vendor/three.min.js']);
+const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8',
+  '.md':'text/plain; charset=utf-8','.txt':'text/plain; charset=utf-8','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg',
+  '.mjs':'text/javascript; charset=utf-8','.bin':'application/octet-stream','.json':'application/json; charset=utf-8','.wav':'audio/wav','.wasm':'application/wasm'};
+const validColor = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+const sessions = new Map(), attempts = new Map(), members = new Map(), occupied = new Map();
+const sessionSeconds=Number(process.env.ROOM_SESSION_SECONDS||43200);
+if(!Number.isInteger(sessionSeconds)||sessionSeconds<1||sessionSeconds>604800) throw Error('Invalid ROOM_SESSION_SECONDS');
+const sessionMs=sessionSeconds*1000;
+let pendingLogins=0;
+const tokenFor=req=>(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith('cinema_session='))?.slice(15);
+function session(req) {
+  const key=tokenFor(req), s=sessions.get(key);
+  if (s && s.until>Date.now()) return s;
+  if (s) sessions.delete(key);
+}
+function originOK(req,required=false) {
+  const origin=req.headers.origin;
+  if (!origin) return !required;
+  return origin===publicOrigin || origin==='http://127.0.0.1:'+port || origin==='http://localhost:'+port;
+}
+function hostOK(req) {
+  const h=req.headers.host;
+  return h==='127.0.0.1:'+port || h==='localhost:'+port || (publicOrigin && h===new URL(publicOrigin).host);
+}
+const rememberName='cinema_remember_'+config.id;
+const rememberSeconds=180*86400;
+const rememberKey=createHmac('sha256',Buffer.from(config.hash,'hex')).update('cinema/remember/v1/'+config.id).digest();
+const signRemember=payload=>createHmac('sha256',rememberKey).update(payload).digest();
+function issueRemember(name,now) {
+  const payload=Buffer.from(JSON.stringify([name,now+rememberSeconds*1000,randomUUID()])).toString('base64url');
+  return payload+'.'+signRemember(payload).toString('base64url');
+}
+function remembered(req) {
+  const prefix=rememberName+'=';
+  const token=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(prefix))?.slice(prefix.length);
+  if(!token||token.length>700)return null;
+  const parts=token.split('.');
+  if(parts.length!==2||!/^[A-Za-z0-9_-]{43}$/.test(parts[1]))return null;
+  const mac=Buffer.from(parts[1],'base64url');
+  if(!timingSafeEqual(mac,signRemember(parts[0])))return null;
+  try {
+    const [name,expires]=JSON.parse(Buffer.from(parts[0],'base64url').toString('utf8'));
+    return expires>Date.now()?name:null;
+  } catch {return null;}
+}
+function cookie(req,value,lifetime,remember=false) {
+  const secure=publicOrigin && (req.headers.origin===publicOrigin || req.headers.host===new URL(publicOrigin).host);
+  return (remember?rememberName:'cinema_session')+'='+value+'; Path='+(remember?'/api/':'/')+'; HttpOnly; SameSite=Strict; Max-Age='+lifetime+(secure?'; Secure':'');
+}
+function detach(p) {
+  if(!members.delete(p.id)) return;
+  for (const [id,entry] of activeMarks) {
+    if (entry.mark.point.target?.id !== p.id) continue;
+    clearTimeout(entry.timer);
+    activeMarks.delete(id);
+  }
+  programmeClock.leave(p.id);
+  watch.ended(p.id);
+  p.pcmTargets.clear();
+  for(const other of members.values()) other.pcmTargets.delete(p.id);
+  if(p.seat!==null && occupied.get(p.seat)===p.id) occupied.delete(p.seat);
+  broadcast({type:'peer-leave',id:p.id});
+}
+function endSession(p) {
+  detach(p);
+  p.ws.close(4001,'Login ended');
+}
+function reply(res,status,object) {
+  res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
+  res.end(JSON.stringify(object));
+}
+async function body(req) {
+  let len=0, parts=[];
+  for await(const chunk of req) {
+    len+=chunk.length;
+    if(len>3072) throw Error('too_large');
+    parts.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+}
+const admin=await createRoomAdmin({dataDir,session,originOK,body,reply,broadcast});
+const watch=createWatchRelay({members,broadcast,reply,body,session,originOK,channelManaged:admin.managed});
+const programmeClock=createProgrammeClockRoute({members,session,body,reply,originOK});
+const huyaDanmu=createHuyaDanmu();
+const biliDanmu=createBiliDanmu();
+const server = http.createServer(async(req,res)=>{
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Referrer-Policy','same-origin');
+  res.setHeader('X-Frame-Options','SAMEORIGIN');
+  try {
+    if(!hostOK(req)) return reply(res,403,{error:'invalid_host'});
+    const url=new URL(req.url,'http://localhost'), route=url.pathname;
+    if(req.method==='GET' && route==='/api/programme')
+      return reply(res,200,{videoId:await resolvePglLive()});
+    if(route==='/api/huya'){
+      if(req.method!=='GET') return reply(res,405,{error:'method_not_allowed'});
+      return reply(res,200,await resolveHuyaProgramme({fresh:url.searchParams.get('fresh')==='1'}));
+    }
+    if(route==='/api/bili-advent'){
+      if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
+      if(!session(req))return reply(res,401,{error:'login_required'});
+      return reply(res,200,await resolveBiliAdvent({dataDir}));
+    }
+    if(route==='/api/bili-advent-danmu'){
+      if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
+      if(!session(req))return reply(res,401,{error:'login_required'});
+      return biliDanmu.route(req,res);
+    }
+    if(route==='/api/huya-danmu'){
+      if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
+      if(!session(req))return reply(res,401,{error:'login_required'});
+      return huyaDanmu.route(req,res);
+    }
+    if(route==='/api/programme/clock')return await programmeClock.route(req,res);
+    if(route.startsWith('/api/commentary/')){
+      if(!session(req)) return reply(res,401,{error:'login_required'});
+      if(!originOK(req,req.method==='POST')) return reply(res,403,{error:'invalid_origin'});
+      const match = route === '/api/commentary/match';
+      if(match ? req.method!=='POST' : req.method!=='GET') return reply(res,405,{error:'method_not_allowed'});
+      if(!match && !/^\/api\/commentary\/(status|live\.m3u8|segment-[a-f0-9]{32}-\d+\.ts)$/.test(route))
+        return reply(res,404,{error:'not_found'});
+      // Forward only fixed local resources, never viewer cookies or external URLs.
+      const upstream=http.request({hostname:'127.0.0.1',port:commentaryPort,path:route,method:req.method,
+        headers:match?{'content-type':'application/json'}:{}}, response=>{
+        res.writeHead(response.statusCode,{'Content-Type':response.headers['content-type']||'application/octet-stream',
+          'Cache-Control':response.headers['cache-control']||'no-store'});
+        response.on('error',()=>res.destroy());
+        response.pipe(res);
+      });
+      upstream.setTimeout(6500,()=>upstream.destroy());
+      upstream.on('error',()=>{
+        if(res.destroyed)return;
+        if(res.headersSent)return res.destroy();
+        if(route==='/api/commentary/status')return reply(res,200,{state:'unavailable'});
+        reply(res,503,{error:'commentary_unavailable'});
+      });
+      res.on('close',()=>upstream.destroy());
+      req.pipe(upstream);
+      return;
+    }
+    if(route.startsWith('/api/watch/'))return await watch.route(req,res,url);
+    if(route.startsWith('/api/admin/'))return await admin.route(req,res,route);
+    if(req.method==='GET' && route==='/api/room') return reply(res,200,{roomId:config.id,capacity,count:members.size,channel:admin.channel,
+      authenticated:!!session(req),rememberedName:remembered(req),publicUrl:publicOrigin?publicOrigin+roomPath:null});
+    if(req.method==='POST' && route==='/api/forget-login') {
+      if(!originOK(req,true)) return reply(res,403,{error:'invalid_origin'});
+      res.setHeader('Set-Cookie',cookie(req,'',0,true));
+      return reply(res,200,{ok:true});
+    }
+    if(req.method==='POST' && route==='/api/logout') {
+      if(!originOK(req,true)) return reply(res,403,{error:'invalid_origin'});
+      const current=sessions.get(tokenFor(req));
+      if(current) {
+        for(const [key,s] of sessions) if(s.group===current.group) sessions.delete(key);
+        for(const p of members.values()) if(p.user.group===current.group) endSession(p);
+      }
+      res.setHeader('Set-Cookie',cookie(req,'',0));
+      return reply(res,200,{ok:true});
+    }
+    if(req.method==='POST' && route==='/api/login') {
+      if(!originOK(req)) return reply(res,403,{error:'invalid_origin'});
+      if(!/^application\/json\b/i.test(req.headers['content-type']||'')) return reply(res,415,{error:'invalid_content_type'});
+      const forwarded=req.headers['x-real-ip'];
+      const ip=process.env.ROOM_TRUST_PROXY==='1' && typeof forwarded==='string' && isIP(forwarded)
+        ? forwarded : req.socket.remoteAddress;
+      const now=Date.now();
+      let limit=attempts.get(ip);
+      if(!limit && attempts.size>=4096) return reply(res,429,{error:'rate_limited'});
+      if(!limit||limit.until<=now) attempts.set(ip,limit={n:0,until:now+60000});
+      if(limit.n>=20) return reply(res,429,{error:'rate_limited'});
+      const data=await body(req);
+      const name=typeof data?.name==='string'?data.name.normalize('NFKC').trim():'';
+      if(!name || Array.from(name).length>24 || /[\p{Cc}\p{Cf}]/u.test(name)) return reply(res,400,{error:'invalid_name'});
+      if(typeof data.password!=='string'||Buffer.byteLength(data.password)>256) return reply(res,401,{error:'invalid_credentials'});
+      if(pendingLogins>=8) return reply(res,429,{error:'rate_limited'});
+      limit.n++;
+      let accepted=false;
+      if(data.password) {
+        pendingLogins++;
+        try {accepted=timingSafeEqual(await derive(data.password,config.salt,32),Buffer.from(config.hash,'hex'));}
+        finally {pendingLogins--;}
+      } else if(originOK(req,true)) {
+        accepted=Boolean(remembered(req));
+      }
+      if(String(data.roomId)!==config.id || !accepted)return reply(res,401,{error:'invalid_credentials'});
+      limit.n=Math.max(0,limit.n-1);
+      if(members.size>=capacity) return reply(res,409,{error:'room_full'});
+      if(sessions.size>=4096) return reply(res,429,{error:'rate_limited'});
+      const token=randomBytes(32).toString('hex');
+      const prior=session(req);
+      const group=prior?.group || randomUUID();
+      const viewerId=typeof data.viewerId==='string' && /^[a-f0-9-]{36}$/i.test(data.viewerId) ? data.viewerId : group;
+      const voiceKey=createHmac('sha256',config.hash).update(viewerId+'\0'+name).digest('hex').slice(0,32);
+      const hideIP=data.hideIP===true;
+      sessions.set(token,{name,voiceKey,hideIP,team:displayText(data.team,24)||'none',
+        gear:prior?.voiceKey===voiceKey ? prior.gear : {head:null,face:null},
+        avatarColor:validColor(data.avatarColor) ? data.avatarColor.toLowerCase() : '#15baa5',until:now+sessionMs,group});
+      const cookies=[cookie(req,token,sessionSeconds)];
+      if(data.remember===true)cookies.push(cookie(req,issueRemember(name,now),rememberSeconds,true));
+      else if(data.remember===false)cookies.push(cookie(req,'',0,true));
+      res.setHeader('Set-Cookie',cookies);
+      return reply(res,200,{ok:true,roomId:config.id,name,hideIP});
+    }
+    if(req.method!=='GET' && req.method!=='HEAD') return reply(res,405,{error:'method_not_allowed'});
+    if(route===roomPath.slice(0,-1)) {res.writeHead(302,{Location:roomPath});return res.end();}
+    const name=route.startsWith(roomPath)?route.slice(roomPath.length):route.slice(1);
+    const file=name||'index.html';
+    if(!files.has(file) && file!=='assets/cinema/semibot.bin' &&
+      !/^assets\/(?:cinema|tickets)\/[a-zA-Z0-9_-]+\.(?:webp|png|jpg|md)$/.test(file)) return reply(res,404,{error:'not_found'});
+    const local=path.join(root,file);
+    const info=await stat(local);
+    const ext=path.extname(file);
+    const contentType=mime[ext] || 'text/plain; charset=utf-8';
+    const accept=String(req.headers['accept-encoding']||'');
+    const encoding=info.size>=1024 && compressibleExt.has(ext)
+      ? (/\bbr\b/i.test(accept)?'br':/\bgzip\b/i.test(accept)?'gzip':null) : null;
+    if(encoding) {
+      const payload=await compressedAsset(file,local,info,encoding);
+      res.writeHead(200,{'content-type':contentType,'content-encoding':encoding,'vary':'Accept-Encoding','content-length':payload.length,'cache-control':'no-cache'});
+      if(req.method==='HEAD') return res.end();
+      return res.end(payload);
+    }
+    res.writeHead(200,{'content-type':contentType,'content-length':info.size,'cache-control':'no-cache'});
+    if(req.method==='HEAD') return res.end();
+    createReadStream(local).on('error',()=>res.destroy()).pipe(res);
+  } catch(e) {
+    if(!res.headersSent) reply(res,e.code==='ENOENT'?404:e.message==='too_large'?413:400,{error:e.code==='ENOENT'?'not_found':'bad_request'});
+  }
+});
+server.headersTimeout=10000;
+server.requestTimeout=15000;
+server.maxHeadersCount=50;
+const model={};
+vm.runInNewContext(await readFile(path.join(root,'auditorium.js'),'utf8'),{window:model},{timeout:1000});
+vm.runInNewContext(await readFile(path.join(root,'seat-navigation.js'),'utf8'),{window:model},{timeout:1000});
+const cinemaPlan=model.CINEMA_PLAN;
+const seatWalkspace=model.createSeatWalkspace(cinemaPlan);
+const validSeats=new Set(cinemaPlan.seats.map(s=>s.label));
+const ticketDate = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
+const turnUrls=(process.env.ROOM_TURN_URLS||'').split(',').map(s=>s.trim()).filter(Boolean);
+const turnSecret=process.env.ROOM_TURN_SECRET;
+if(turnUrls.length && (!turnSecret || turnUrls.some(u=>!/^turns?:/.test(u)))) throw Error('TURN URLs require a shared secret');
+function iceFor(id) {
+  if(!turnUrls.length) return iceServers;
+  const username=(Math.floor(Date.now()/1000)+12*3600)+':'+id;
+  const credential=createHmac('sha1',turnSecret).update(username).digest('base64');
+  return [...iceServers,{urls:turnUrls,username,credential}];
+}
+const wss=new WebSocketServer({noServer:true,maxPayload:32768,perMessageDeflate:false});
+server.on('upgrade',(req,socket,head)=>{
+  const user=session(req);
+  const deny=(code,reason)=>socket.end('HTTP/1.1 '+code+' '+reason+'\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+  if(req.url!=='/ws') return deny(404,'Not Found');
+  if(!hostOK(req)||!originOK(req,true)) return deny(403,'Forbidden');
+  if(!user) return deny(401,'Unauthorized');
+  if(members.size>=capacity) return deny(503,'Room Full');
+  let show;
+  try { show=currentShow(); } catch { return deny(503,'Show Unavailable'); }
+  wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,user,show));
+});
+function brief(p) {return {id:p.id,name:p.name,voiceKey:p.user.voiceKey,hideIP:p.user.hideIP,team:p.team,avatarColor:p.avatarColor,gear:p.gear,propDesign:p.propDesign,ticket:p.ticket,seat:p.seat,state:p.state,micOpen:p.micOpen};}
+function send(p,event) {
+  if(p.ws.readyState!==WebSocket.OPEN) return;
+  if(p.ws.bufferedAmount>512*1024) {p.ws.terminate();return;}
+  p.ws.send(JSON.stringify(event));
+}
+function broadcast(event,exclude) {for(const p of members.values()) if(p!==exclude) send(p,event);}
+const markLifetimeMs=5000, markLimit=3, markBurst=4, marksPerSecond=4;
+const activeMarks=new Map();
+const avatarMarkParts=new Set([484,485,486,488,489,490,492,494,495,496,497,498,499,500,501,502,584,585,592,601,602,692]);
+function markSnapshot(now) {
+  return [...activeMarks.values()].filter(entry=>entry.expiresAt>now).map(({mark,expiresAt})=>({
+    ...mark,remainingMs:Math.ceil(expiresAt-now),replacesId:null
+  }));
+}
+function placeMark(p,point) {
+  const now=performance.now();
+  if(!point) return;
+  const {x,y,z}=point;
+  const {bounds,ceilingY,floorHeight,spectatorScale}=cinemaPlan;
+  // Include the faces of the outer walls, floor and ceiling in the markable space.
+  const margin=0.2;
+  if(![x,y,z].every(Number.isFinite) || x<bounds.minX-margin || x>bounds.maxX+margin ||
+    z<bounds.minZ-margin || z>bounds.maxZ+margin || y< -margin || y>ceilingY+margin) return;
+  const target=point.target;
+  if(target && (!members.has(target.id) || !avatarMarkParts.has(target.part) ||
+    !target.local || ![target.local.x,target.local.y,target.local.z].every(v=>Number.isFinite(v) && Math.abs(v)<=2) ||
+    !target.normal || ![target.normal.x,target.normal.y,target.normal.z].every(Number.isFinite) ||
+    Math.abs(Math.hypot(target.normal.x,target.normal.y,target.normal.z)-1)>.01)) return;
+  if(!take(p.markBudget,marksPerSecond,markBurst,now)) return;
+  const oldest=[...activeMarks.values()].filter(entry=>entry.mark.playerId===p.id && entry.expiresAt>now);
+  const replaced=oldest.length>=markLimit ? oldest[0] : null;
+  if(replaced) {
+    clearTimeout(replaced.timer);
+    activeMarks.delete(replaced.mark.id);
+  }
+  const pose=p.state;
+  const origin={x:pose.x,y:floorHeight(pose.x,pose.z)+pose.jumpHeight+
+    spectatorScale*(1.24-0.94*pose.crouch)+0.04*pose.seated,z:pose.z};
+  const hitPoint={x,y,z};
+  if(target) {
+    const {id,part,local,normal}=target;
+    hitPoint.target={id,part,local:{x:local.x,y:local.y,z:local.z},normal:{x:normal.x,y:normal.y,z:normal.z}};
+  } else if(point.screen===true && Math.abs(x-cinemaPlan.screen.x)<=cinemaPlan.screen.width/2+.001 &&
+    Math.abs(y-cinemaPlan.screen.y)<=cinemaPlan.screen.height/2+.001 && Math.abs(z-cinemaPlan.screen.z)<.2) hitPoint.screen=true;
+  const normal=point.normal;
+  if(normal && [normal.x,normal.y,normal.z].every(Number.isFinite)) {
+    const length=Math.hypot(normal.x,normal.y,normal.z);
+    if(Math.abs(length-1)<=0.01) {
+      hitPoint.normal={x:normal.x/length,y:normal.y/length,z:normal.z/length};
+    }
+  }
+  const mark={id:randomUUID(),playerId:p.id,point:hitPoint,origin,remainingMs:markLifetimeMs,replacesId:replaced?.mark.id ?? null};
+  const timer=setTimeout(()=>activeMarks.delete(mark.id),markLifetimeMs);
+  timer.unref();
+  activeMarks.set(mark.id,{mark,timer,expiresAt:now+markLifetimeMs});
+  broadcast({type:'mark',mark});
+}
+const headerBytes=36, pcmBytes=1280;
+function newBucket(capacity) {return {tokens:capacity,last:performance.now()};}
+function take(bucket,rate,capacity,now) {
+  bucket.tokens=Math.min(capacity,bucket.tokens+(now-bucket.last)*rate/1000);
+  bucket.last=now;
+  if(bucket.tokens<1)return false;
+  bucket.tokens--;return true;
+}
+function relayAudio(p,frame) {
+  if(frame.length!==headerBytes+pcmBytes) return p.ws.close(1003,'Invalid PCM frame');
+  const now=performance.now();
+  // At most 11 mono feeds of 25 packets/s, with a little room for scheduling jitter.
+  if(!take(p.pcmBudget,300,64,now))return p.ws.close(1008,'Audio rate limit');
+  const targetId=frame.toString('latin1',0,headerBytes);
+  const budget=p.pcmTargets.get(targetId);
+  if(!budget || !take(budget,25,4,now))return;
+  const target=members.get(targetId);
+  // Drop stale voice before it can congest seat/state updates on the shared socket.
+  if(!target || target.ws.readyState!==WebSocket.OPEN || target.ws.bufferedAmount>16*1024)return;
+  frame.write(p.id,0,headerBytes,'ascii');
+  target.ws.send(frame,{binary:true,compress:false});
+}
+const stateBounds={x:[cinemaPlan.bounds.minX,cinemaPlan.bounds.maxX],z:[cinemaPlan.bounds.minZ,cinemaPlan.bounds.maxZ],yaw:[-Math.PI,Math.PI],speed:[0,8],stride:[-2*Math.PI,2*Math.PI],
+ seated:[0,1],heldTicket:[0,1],ticketShow:[0,1],ticketInspect:[0,1],jumpHeight:[0,3],jump:[-1,1],cheer:[-1,1],turn:[-1,1],headTurn:[-1,1],stopPulse:[0,1],crouch:[0,1],speech:[0,1],gazeX:[-1,1],gazeY:[-1,1]};
+function position(data,hasSeat) {
+  if(!data||typeof data!=='object'||!Number.isFinite(data.x)||!Number.isFinite(data.z)||!Number.isFinite(data.yaw)) return null;
+  const state={};
+  for(const [k,[min,max]] of Object.entries(stateBounds)) {
+    const v=data[k]??(k==='cheer'||k==='jump'?-1:0);
+    if(!Number.isFinite(v)) return null;
+    state[k]=Math.min(max,Math.max(min,v));
+  }
+  state.item=['artboard','lightboard','flashlight','binoculars'].includes(data.item)?data.item:'';
+  state.raised=Boolean(state.item) && data.raised===true;
+  state.heldTicket=Number(state.heldTicket>=0.5);
+  if(!hasSeat) state.seated=0;
+  else {state.jumpHeight=0;state.jump=-1;}
+  return state;
+}
+// Canvas exports a baseline frame with a single interleaved scan.
+function validBoardArt(uri) {
+  if(uri==='')return true;
+  const prefix='data:image/jpeg;base64,';
+  if(typeof uri!=='string' || uri.length>24000 || !uri.startsWith(prefix))return false;
+  const encoded=uri.slice(prefix.length), data=Buffer.from(encoded,'base64');
+  if(data.toString('base64')!==encoded || data.length<16 ||
+    data.readUInt16BE(0)!==0xffd8 || data.readUInt16BE(data.length-2)!==0xffd9)return false;
+  let frame=false;
+  for(let i=2;i+4<data.length;) {
+    if(data[i++]!==0xff)return false;
+    const marker=data[i++], size=data.readUInt16BE(i);
+    if(size<2 || i+size>data.length-2)return false;
+    if(marker===0xc0) {
+      if(frame || size<11 || data[i+2]!==8)return false;
+      const h=data.readUInt16BE(i+3), w=data.readUInt16BE(i+5);
+      if(!w || w>512 || !h || h>384 || size!==8+3*data[i+7])return false;
+      frame=true;
+    } else if(marker===0xda) {
+      if(!frame || size<8 || size!==6+2*data[i+2] || i+size>=data.length-2)return false;
+      for(let j=i+size;j<data.length-2;j++) {
+        if(data[j]!==0xff)continue;
+        const next=data[++j];
+        if(next!==0 && !(next>=0xd0 && next<=0xd7))return false;
+      }
+      return true;
+    } else if(![0xdb,0xc4,0xdd,0xfe].includes(marker) && !(marker>=0xe0 && marker<=0xef))return false;
+    i+=size;
+  }
+  return false;
+}
+function signal(m) {
+  if(m.description) {
+    const {type,sdp}=m.description;
+    if((type==='offer'||type==='answer')&&typeof sdp==='string'&&sdp.length<=26000) return {description:{type,sdp}};
+    return null;
+  }
+  if(m.candidate===null) return {candidate:null};
+  if(m.candidate && typeof m.candidate.candidate==='string' && m.candidate.candidate.length<=2048) {
+    const {candidate,sdpMid,sdpMLineIndex,usernameFragment}=m.candidate;
+    if((sdpMid!=null && (typeof sdpMid!=='string'||sdpMid.length>256))||
+      (sdpMLineIndex!=null && (!Number.isInteger(sdpMLineIndex)||sdpMLineIndex<0||sdpMLineIndex>128))||
+      (usernameFragment!=null && (typeof usernameFragment!=='string'||usernameFragment.length>256))) return null;
+    return {candidate:{candidate,sdpMid,sdpMLineIndex,usernameFragment}};
+  }
+  return null;
+}
+const chatHistory=[];
+wss.on('connection',(ws,user,show)=>{
+  const issued=new Set([...members.values()].map(member=>member.ticket.seat));
+  const available=cinemaPlan.seats.filter(seat=>!issued.has(seat.label));
+  const seat=available[randomInt(available.length)];
+  const canSit=!occupied.has(seat.label);
+  const arrival=canSit?{x:seat.x,z:seat.z,yaw:Math.atan2(Math.sin(seat.yaw),Math.cos(seat.yaw))}:seatWalkspace.ticketApproach(seat);
+  const state=position({...arrival,
+    seated:Number(canSit),heldTicket:1,ticketShow:Number(!canSit)},canSit);
+  const now=new Date();
+  const ticket={id:randomUUID(),roomId:config.id,username:user.name,team:user.team,seat:seat.label,
+    date:ticketDate.format(now),issuedAt:now.toISOString(),showName:show.showName,showNumber:show.showNumber};
+  const p={id:randomUUID(),name:user.name,user,ws,team:user.team,avatarColor:user.avatarColor,gear:user.gear,ticket,seat:canSit?seat.label:null,
+    state,micOpen:null,alive:true,propDesign:{team:user.team,art:''},designBudget:newBucket(4),
+    pcmTargets:new Map(),pcmBudget:newBucket(64),markBudget:newBucket(markBurst),chatBudget:newBucket(4)};
+  if(canSit) occupied.set(p.seat,p.id);
+  members.set(p.id,p);
+  const expiry=setTimeout(()=>endSession(p),Math.max(0,user.until-Date.now()));
+  expiry.unref();
+  send(p,{type:'welcome',selfId:p.id,roomId:config.id,channel:admin.channel,ticket,peers:[...members.values()].map(brief),
+    iceServers:iceFor(p.id),marks:markSnapshot(performance.now()),chat:chatHistory});
+  broadcast({type:'peer-join',peer:brief(p)},p);
+  ws.on('error',()=>ws.terminate());
+  ws.on('pong',()=>{p.alive=true;});
+  let credits=100,last=Date.now(),nextState=0;
+  ws.on('message',(raw,isBinary)=>{
+    if(!members.has(p.id))return;
+    if(user.until<=Date.now())return endSession(p);
+    if(isBinary) return relayAudio(p,raw);
+    const now=Date.now();
+    credits=Math.min(100,credits+(now-last)*.05)-1;last=now;
+    if(credits<0) return ws.close(1008,'Rate limit');
+    let m;try{m=JSON.parse(raw.toString());}catch{return ws.close(1007,'Invalid JSON');}
+    if(!m||typeof m!=='object') return;
+    if(m.type==='chat'){
+      if(typeof m.text!=='string')return;
+      if(!take(p.chatBudget,0.5,4,performance.now()))return send(p,{type:'chat-rejected',reason:'发送太频繁，请稍等'});
+      const text=m.text.normalize('NFKC').replace(/[\p{Cc}\p{Cf}]/gu,' ').trim();
+      if(!text || [...text].length>30)return send(p,{type:'chat-rejected',reason:'消息须为 1 至 30 字'});
+      const item={id:randomUUID(),sender:p.name,color:p.avatarColor,text,time:Date.now()};
+      chatHistory.push(item);if(chatHistory.length>60)chatHistory.shift();
+      broadcast({type:'chat',item});
+    }else if(m.type==='support'){
+      if(typeof m.team!=='string')return;
+      const team=m.team.normalize('NFKC').trim();
+      if(!team || Array.from(team).length>24 || /[\p{Cc}\p{Cf}]/u.test(team) || team===p.team)return;
+      p.team=team;
+      user.team=team;
+      broadcast({type:'support',id:p.id,team});
+    }else if(m.type==='avatar-color'){
+      if(!validColor(m.color)) return;
+      const color=m.color.toLowerCase();
+      if(color===p.avatarColor)return;
+      p.avatarColor=user.avatarColor=color;
+      broadcast({type:'avatar-color',id:p.id,color});
+    }else if(m.type==='gear'){
+      const {head,face}=m.gear || {};
+      if(![null,'top-hat','red-hat'].includes(head) || ![null,'sunglasses'].includes(face)) return;
+      if(head===p.gear.head && face===p.gear.face)return;
+      p.gear=user.gear={head,face};
+      broadcast({type:'gear',id:p.id,gear:p.gear});
+    }else if(m.type==='prop-design'){
+      if(!take(p.designBudget,2,4,performance.now()))return;
+      const {team,art}=m.design || {};
+      if(typeof team!=='string' || [...team].length>24 || /[\p{Cc}\p{Cf}]/u.test(team) || !validBoardArt(art))return;
+      if(team===p.propDesign.team && art===p.propDesign.art)return;
+      p.propDesign={team,art};
+      broadcast({type:'prop-design',id:p.id,design:p.propDesign},p);
+    }else if(m.type==='voice-presence'){
+      if(typeof m.open!=='boolean' || p.micOpen===m.open)return;
+      p.micOpen=m.open;
+      broadcast({type:'voice-presence',id:p.id,open:m.open},p);
+    }else if(m.type==='state'){
+      if(now<nextState)return;
+      const state=position(m.state,p.seat!==null);
+      if(!state)return;
+      nextState=now+35;p.state=state;
+      broadcast({type:'state',id:p.id,state},p);
+    }else if(m.type==='mark'){
+      placeMark(p,m.point);
+    }else if(m.type==='seat'){
+      const req=m.requestId;
+      if(!((typeof req==='string'&&req.length<=80)||Number.isSafeInteger(req)||req==null))return;
+      const seat=m.seat;
+      const denied=reason=>send(p,{type:'seat-denied',seat:typeof seat==='string'?seat.slice(0,8):null,requestId:req,reason});
+      if(seat!==null&&!validSeats.has(seat))return denied('invalid_seat');
+      if(seat!==null&&occupied.has(seat)&&occupied.get(seat)!==p.id)return denied('occupied');
+      if(p.seat!==null) occupied.delete(p.seat);
+      p.seat=seat;if(seat!==null) occupied.set(seat,p.id);
+      broadcast({type:'seat',id:p.id,seat,requestId:req});
+    }else if(m.type==='voice-fallback' && m.to!==p.id && typeof m.enabled==='boolean'){
+      const source=members.get(m.to);
+      if(!source || source.pcmTargets.has(p.id)===m.enabled)return;
+      if(m.enabled) source.pcmTargets.set(p.id,newBucket(4));
+      else source.pcmTargets.delete(p.id);
+      send(source,{type:'voice-fallback',from:p.id,enabled:m.enabled});
+    }else if(m.type==='voice-signal'&&m.to!==p.id){
+      const to=members.get(m.to);
+      if(!to||p.user.hideIP||to.user.hideIP)return;
+      const payload=signal(m);
+      if(payload)send(to,{type:'voice-signal',from:p.id,...payload});
+    }
+  });
+  ws.once('close',()=>{
+    clearTimeout(expiry);detach(p);
+  });
+});
+const maintenance=setInterval(()=>{
+  const now=Date.now();
+  for(const [token,s] of sessions) if(s.until<=now) sessions.delete(token);
+  for(const [ip,limit] of attempts) if(limit.until<=now)attempts.delete(ip);
+  for(const p of members.values()) {
+    if(!p.alive){p.ws.terminate();continue;}
+    p.alive=false;p.ws.ping();
+  }
+},20000);
+maintenance.unref();
+server.on('error',e=>{console.error('Room service:',e.message);process.exit(1);});
+server.listen(port,'127.0.0.1',()=>console.log('Cinema room '+config.id+' listening on http://127.0.0.1:'+port+roomPath));
+function stop(){clearInterval(maintenance);huyaDanmu.close();biliDanmu.close();programmeClock.close();watch.close();for(const p of members.values())p.ws.terminate();server.close();server.closeAllConnections();}
+process.once('SIGINT',stop);process.once('SIGTERM',stop);

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="darkreader-lock">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>影院赛事播出页</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; background: #000; }
+    body { display: grid; place-items: center; }
+    body { overflow:hidden; }
+    #player { position:absolute; left:50%; top:50%; width:1920px; height:1080px; transform-origin:center; -webkit-user-select:none; user-select:none; }
+    #player > :not(button), iframe { display:block; width:100%; height:100%; border:0; }
+    #status { position:absolute; margin:0; left:50%; bottom:7%; transform:translateX(-50%); max-width:80%; padding:.5em 1em; border-left:3px solid #912923; background:#f1e7d7; color:#2b201b; font:500 14px/1.5 "Microsoft YaHei",system-ui,sans-serif; }
+    #status:empty { display:none; }
+  </style>
+</head>
+<body>
+  <div id="player"></div>
+  <p id="status" role="status">正在连接赛事主台…</p>
+  <script src="/programme-clock.js"></script>
+  <script src="/pgl-playlist.js"></script>
+  <script src="/vendor/hls-1.6.13.min.js"></script>
+  <script src="/bili-commentary.js"></script>
+  <script src="/bili-programme.js"></script>
+  <script src="/huya-danmu.js"></script>
+  <script src="/bili-advent.js"></script>
+  <script src="/huya-programme.js"></script>
+  <script src="/huya-source.js"></script>
+</body>
+</html>

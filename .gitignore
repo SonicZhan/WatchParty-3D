@@ -1,0 +1,28 @@
+# Dependencies & runtime state
+node_modules/
+server/node_modules/
+server/.local/
+server/state/
+server/data/
+*.env
+.env
+*.log
+
+# Private ops docs & local agent rules
+.agent-docs/
+AGENTS.md
+
+# Historical dev captures, QA scripts & design drafts (45+ MB)
+影厅实拍/
+设计审稿/
+/*.jpg
+/*.png
+.huya-snapshot-*.jpg
+.frame-qa*.mjs
+观战房首版设计草案.md
+虎牙站外试看调研.md
+影院性能实测.md
+
+# OS / Editor
+.DS_Store
+Thumbs.db

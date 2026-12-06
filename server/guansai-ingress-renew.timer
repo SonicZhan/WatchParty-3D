@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Guansai short-lived IP certificate twice daily
+
+[Timer]
+OnCalendar=*-*-* 00,12:27:00
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

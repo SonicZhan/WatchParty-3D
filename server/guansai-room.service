@@ -1,0 +1,24 @@
+[Unit]
+Description=Private cinema room
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/guansai
+ExecStart=/usr/bin/node /opt/guansai/server/room.mjs
+Environment=ROOM_PORT=41732
+Environment=ROOM_DATA_DIR=/var/lib/guansai
+EnvironmentFile=-/etc/guansai/room.env
+StateDirectory=guansai
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

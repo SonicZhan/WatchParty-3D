@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="darkreader-lock" />
+    <base href="/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f3e9d6" />
+    <title>场边 / NFT1 巨幕厅</title>
+    <link rel="stylesheet" href="room.css" />
+    <link rel="stylesheet" href="room-ui.css" />
+    <link rel="stylesheet" href="inventory.css" />
+    <link rel="stylesheet" href="room-chat.css" />
+  </head>
+  <body>
+    <header>
+      <h1>场边</h1>
+      <span class="room-name">NFT1 巨幕厅</span>
+      <span class="capacity">156 席</span>
+      <button id="room-menu" type="button" data-preview-room="">联机房间</button>
+      <button id="open-settings" type="button" aria-haspopup="dialog" aria-controls="settings-dialog">设置</button>
+      <button id="mic-mouth" type="button" aria-pressed="false" title="使用本机麦克风的音量驱动角色嘴部">
+        麦克风口型
+      </button>
+    </header>
+    <main id="stage">
+      <div id="cinema-hud" aria-label="房间控制">
+        <button id="hud-room" type="button" aria-expanded="false" aria-controls="hud-members"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-5 5c0-2 2-3.5 5-3.5s5 1.5 5 3.5v1H3z"/></svg><span>联机房间</span></button>
+        <button id="hud-settings" type="button"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 2.1 9 1l1.2.4.3 1.6 1.3.8 1.6-.5.8 1-.8 1.4.2 1.5L15 8l-.4 1.2-1.6.3-.8 1.3.5 1.6-1 .8-1.4-.8-1.5.2L8 15l-1.2-.4-.3-1.6-1.3-.8-1.6.5-.8-1 .8-1.4-.2-1.5L1 8l.4-1.2L3 6.5l.8-1.3-.5-1.6 1-.8 1.4.8 1.5-.2z"/><circle cx="8" cy="8" r="2.2"/></svg><span>设置</span></button>
+        <div id="hud-members" hidden>
+          <ul id="hud-member-list" aria-label="房间成员"></ul>
+          <button id="hud-room-manage" type="button">房间管理</button>
+        </div>
+      </div>
+      <div id="broadcast-layer">
+        <iframe
+          id="huya-frame"
+          title="CS2 赛事直播"
+          data-src="huya-source.html"
+          allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+          tabindex="-1"
+          allowfullscreen
+        ></iframe>
+      </div>
+      <!-- Speaker icon adapted from Uiverse, vinodjangid07 (Vinod Jangid), MIT.
+      Copyright 2026 vinodjangid07 (Vinod Jangid). Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. https://uiverse.io/vinodjangid07/average-jellyfish-29 -->
+      <div id="watch-volume" role="status" aria-live="polite" hidden>
+        <svg aria-hidden="true" viewBox="0 0 75 75"><path d="M39.389,13.769 L22.235,28.606 L6,28.606 L6,47.699 L21.989,47.699 L39.389,62.75 L39.389,13.769z" fill="currentColor" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/><path class="volume-waves" d="M48,27.6a19.5,19.5 0 0 1 0,21.4M55.1,20.5a30,30 0 0 1 0,35.6M61.6,14a38.8,38.8 0 0 1 0,48.6" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><path class="volume-muted" d="m49,26 20,24m0-24-20,24" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>
+        <span></span>
+      </div>
+      <canvas
+        id="game"
+        tabindex="0"
+        aria-label="巨幕影厅。WASD 移动，F 互动，Tab 物品栏。"
+      ></canvas>
+      <div id="binocular-overlay" aria-hidden="true" hidden>
+        <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <filter id="bino-blur" x="-10%" y="-10%" width="120%" height="120%">
+              <feGaussianBlur stdDeviation="16" />
+            </filter>
+            <mask id="bino-mask">
+              <rect width="1600" height="900" fill="white" />
+              <g filter="url(#bino-blur)">
+                <circle cx="575" cy="450" r="355" fill="black" />
+                <circle cx="1025" cy="450" r="355" fill="black" />
+              </g>
+            </mask>
+          </defs>
+          <rect width="1600" height="900" fill="rgba(4,4,6,0.96)" mask="url(#bino-mask)" />
+          <g stroke="rgba(196,162,110,0.22)" stroke-width="1.2" fill="none">
+            <line x1="778" y1="450" x2="792" y2="450" />
+            <line x1="808" y1="450" x2="822" y2="450" />
+            <line x1="800" y1="432" x2="800" y2="443" />
+            <line x1="800" y1="457" x2="800" y2="468" />
+          </g>
+        </svg>
+      </div>
+      <div id="voice-overlay" role="list" aria-label="在线成员" hidden></div>
+      <section id="room-chat" aria-label="房间聊天" hidden>
+        <div id="room-chat-messages" role="log" aria-live="polite"></div>
+        <form id="room-chat-form"><input id="room-chat-input" aria-label="输入房间消息" maxlength="60" autocomplete="off" placeholder="输入消息（最多 30 字）" /></form>
+        <span id="room-chat-status" role="status"></span>
+      </section>
+      <div id="fullscreen-status">
+        <span id="mic-indicator" role="img" aria-label="麦克风已关闭" data-transmitting="false" hidden>
+          <!--
+          Icons extracted from https://uiverse.io/sahilxkhadka/fast-insect-8
+          Uiverse component Copyright - 2026 sahilxkhadka (Sahil Khadka)
+          Icon artwork from Bootstrap Icons: https://github.com/twbs/icons
+          
+          The MIT License (MIT)
+          
+          Copyright (c) 2019-2024 The Bootstrap Authors
+          
+          Permission is hereby granted, free of charge, to any person obtaining a copy
+          of this software and associated documentation files (the "Software"), to deal
+          in the Software without restriction, including without limitation the rights
+          to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+          copies of the Software, and to permit persons to whom the Software is
+          furnished to do so, subject to the following conditions:
+          The above copyright notice and this permission notice shall be included in
+          all copies or substantial portions of the Software.
+          THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+          IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+          FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+          AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+          LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+          OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+          THE SOFTWARE.
+          -->
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" class="mic-live" aria-hidden="true" viewBox="0 0 16 16">
+            <path d="M5 3a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0V3z"></path>
+            <path d="M3.5 6.5A.5.5 0 0 1 4 7v1a4 4 0 0 0 8 0V7a.5.5 0 0 1 1 0v1a5 5 0 0 1-4.5 4.975V15h3a.5.5 0 0 1 0 1h-7a.5.5 0 0 1 0-1h3v-2.025A5 5 0 0 1 3 8V7a.5.5 0 0 1 .5-.5z"></path>
+          </svg>
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" class="mic-muted" aria-hidden="true" viewBox="0 0 16 16">
+            <path d="M13 8c0 .564-.094 1.107-.266 1.613l-.814-.814A4.02 4.02 0 0 0 12 8V7a.5.5 0 0 1 1 0v1zm-5 4c.818 0 1.578-.245 2.212-.667l.718.719a4.973 4.973 0 0 1-2.43.923V15h3a.5.5 0 0 1 0 1h-7a.5.5 0 0 1 0-1h3v-2.025A5 5 0 0 1 3 8V7a.5.5 0 0 1 1 0v1a4 4 0 0 0 4 4zm3-9v4.879L5.158 2.037A3.001 3.001 0 0 1 11 3z"></path>
+            <path d="M9.486 10.607 5 6.12V8a3 3 0 0 0 4.486 2.607zm-7.84-9.253 12 12 .708-.708-12-12-.708.708z"></path>
+          </svg>
+        </span>
+        <output id="fps-counter" aria-live="off" aria-label="3D 画面帧率" hidden></output>
+      </div>
+      <span id="aim-reticle" aria-hidden="true">+</span>
+      <nav class="views" aria-label="镜头">
+        <button data-camera="follow" aria-pressed="false">跟随</button>
+        <button data-camera="first" aria-pressed="false">第一人称</button>
+        <button data-camera="neighbor" aria-pressed="false">邻座</button>
+        <button data-camera="wide" aria-pressed="true">全景</button>
+      </nav>
+      <button id="immersive" type="button"><i aria-hidden="true">⛶</i><span>全屏游玩</span></button>
+      <button id="fullscreen-settings" type="button" aria-haspopup="dialog" aria-controls="settings-dialog" title="设置（F2）">设置</button>
+      <div id="mode-notice" role="status" hidden></div>
+      <div class="play-keys"></div>
+      <div class="readout">
+        <span class="dot"></span><span id="state">站立</span><span id="seat-prompt"></span>
+      </div>
+      <div class="actions">
+        <button id="watch-toggle" type="button" aria-pressed="false">
+          <kbd>G</kbd><span>放大观赛</span>
+        </button>
+        <button id="sit"><kbd>F</kbd><span>互动</span></button
+        ><button id="cheer"><kbd>H</kbd>欢呼</button>
+      </div>
+      <div class="pose-actions">
+        <button id="crouch" type="button" aria-pressed="false"><kbd>Ctrl</kbd><span>蹲下</span></button>
+        <button id="jump" type="button"><kbd>空格</kbd><span>跳跃</span></button>
+        <button id="talk" data-key="KeyV" type="button"><kbd>V</kbd><span>按住说话</span></button>
+      </div>
+      <div id="watch-hover-zone" aria-hidden="true"></div>
+      <div id="watch-hover-exit" aria-hidden="true"></div>
+      <div id="watch-tools">
+        <div><strong id="station-name">B站赛事主台</strong><span id="station-info">官播原声</span></div>
+        <button type="button" id="retry-stream">重载直播</button>
+        <button type="button" id="sync-focus-sound">开启比赛声音</button>
+      </div>
+      <button id="watch-exit-hint" type="button"><kbd>G</kbd> 退出放大</button>
+      <div class="pad" aria-label="移动">
+        <button data-key="KeyW" aria-label="向前">▲</button
+        ><button data-key="KeyA" aria-label="向左">◀</button
+        ><button data-key="KeyS" aria-label="向后">▼</button
+        ><button data-key="KeyD" aria-label="向右">▶</button>
+      </div>
+      <div class="turnpad">
+        <button data-key="KeyQ">左转</button><button data-key="KeyE">右转</button>
+      </div>
+      <div id="inventory-hud" hidden>
+        <button id="open-inventory" type="button" aria-haspopup="dialog" aria-controls="inventory-dialog"><kbd>Tab</kbd> 物品栏</button>
+        <div id="ticket-hotbar" class="item-slots" role="group" aria-label="快捷栏"></div>
+      </div>
+      <dialog id="inventory-dialog" class="paper-dialog" aria-labelledby="inventory-title">
+        <div class="picker-heading">
+          <h2 id="inventory-title">物品栏</h2>
+          <button type="button" id="inventory-close" aria-label="关闭物品栏">×</button>
+        </div>
+        <div class="inventory-layout">
+          <div class="inventory-storage">
+            <h3>装备栏</h3>
+            <div class="inventory-character"><div id="inventory-gear" class="item-slots" role="group" aria-label="装备栏"></div><canvas id="inventory-avatar" role="img" aria-label="玩家角色预览"></canvas></div>
+            <h3>背包</h3>
+            <div id="inventory-storage" class="item-slots" role="group" aria-label="背包物品格"></div>
+            <h3>快捷栏</h3>
+            <div id="inventory-hotbar" class="item-slots" role="group" aria-label="快捷栏"></div>
+            <p class="inventory-help">点击查看，拖动移放，右键穿戴或卸下。键盘用方向键选格，Shift + 空格拿起或放下。</p>
+            <p id="inventory-message" role="status"></p>
+          </div>
+          <article class="inventory-ticket" aria-labelledby="inventory-ticket-title">
+            <h3 id="inventory-ticket-title">物品检查</h3>
+            <p id="inventory-ticket-empty">此格为空</p>
+            <button id="inventory-gear-action" type="button" hidden></button>
+            <button id="inventory-prop-action" type="button" aria-haspopup="dialog" aria-controls="spectator-prop-dialog" hidden></button>
+            <div id="inventory-ticket-preview" hidden>
+              <canvas id="inventory-ticket-view" tabindex="0" role="img" aria-label="门票三维预览" aria-describedby="inventory-ticket-controls"></canvas>
+              <p id="inventory-ticket-controls">拖动或按方向键旋转。按 Enter 翻面，Home 复位。</p>
+            </div>
+            <details id="inventory-ticket-text" hidden>
+              <summary>票面文字</summary>
+              <dl id="inventory-ticket-fields"></dl>
+            </details>
+          </article>
+        </div>
+      </dialog>
+      <dialog id="spectator-prop-dialog" class="paper-dialog" aria-labelledby="spectator-prop-title">
+        <form id="spectator-prop-form">
+          <div class="picker-heading">
+            <h2 id="spectator-prop-title"></h2>
+            <button id="spectator-prop-close" type="button" aria-label="取消编辑">×</button>
+          </div>
+          <label id="spectator-team-field" hidden>战队
+            <select id="spectator-team"></select>
+          </label>
+          <div id="spectator-art-field" hidden>
+            <div class="spectator-art-tools">
+              <label>画笔 <input id="spectator-art-color" aria-label="画笔颜色" type="color" value="#671d35"></label>
+              <label>粗细 <input id="spectator-art-width" type="range" min="2" max="32" value="9"></label>
+              <label>导入图片 <input id="spectator-art-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+              <button id="spectator-art-clear" type="button">清空</button>
+            </div>
+            <div class="spectator-art-surface">
+              <canvas id="spectator-art-canvas" width="512" height="384" tabindex="0" aria-label="画板" aria-describedby="spectator-art-help"></canvas>
+              <span id="spectator-art-cursor" aria-hidden="true"></span>
+            </div>
+            <p id="spectator-art-help">拖动绘画。用键盘时，方向键移动画笔，空格切换落笔。</p>
+          </div>
+          <p id="spectator-prop-status" role="status"></p>
+          <button type="submit" class="uiverse-push"><span class="uiverse-push-face">保存</span></button>
+        </form>
+      </dialog>
+      <div id="failure" role="alert" hidden></div>
+      <div id="room-bar" hidden>
+        <button id="room-people" type="button">房内 1 人</button>
+        <button id="watch-sync-menu" type="button">同步观赛</button>
+        <button id="push-talk" type="button" hidden>按住开麦</button>
+        <button id="toggle-mic" type="button" hidden>闭麦</button>
+        <span id="voice-status" role="status"></span>
+      </div>
+      <dialog id="room-dialog" class="paper-dialog" aria-labelledby="room-title">
+        <div class="picker-heading"><h2 id="room-title">加入观战房</h2><button id="room-close" aria-label="关闭">×</button></div>
+        <p id="room-code"></p>
+        <form id="room-login" method="post" action="/api/login">
+          <label>昵称<input id="room-name-input" name="username" required maxlength="24" autocomplete="username" placeholder="朋友会看到的名字" /></label>
+          <label>房间密码<input id="room-password" name="password" required maxlength="128" type="password" autocomplete="current-password" /></label>
+          <div class="admission-choices">
+            <label>支持战队<select id="room-team" required></select></label>
+            <label>角色颜色<input id="room-color" type="color" value="#15baa5" /></label>
+          </div>
+          <label id="room-custom-team-row" hidden>自定义队名<input id="room-custom-team" maxlength="24" /></label>
+          <label class="relay-choice"><input id="room-hide-ip" type="checkbox" disabled /> 向同房玩家隐藏我的 IP（语音经房间服务器转发）</label>
+          <label class="relay-choice"><input id="room-remember" type="checkbox" checked /> 在此设备记住本房登录</label>
+          <button id="join-room" type="submit" class="uiverse-push"><span class="uiverse-push-face">进入影厅</span></button>
+        </form>
+        <button id="room-skip-mic" type="button" hidden>只收听，继续入房</button>
+        <div id="room-roster" hidden><ul id="room-members"></ul>
+          <label class="relay-choice"><input id="voice-relay" type="checkbox" /> <span id="voice-relay-label">语音固定走房间中继</span></label>
+          <button id="copy-room" type="button">复制房间网址</button>
+          <button id="leave-room" type="button">离开联机</button>
+        </div>
+        <button id="room-forget" type="button" hidden>忘记本房登录</button>
+        <p id="room-message" role="status"></p>
+      </dialog>
+      <dialog id="watch-sync-dialog" class="paper-dialog" aria-labelledby="sync-title">
+        <div class="picker-heading"><h2 id="sync-title">同步观赛</h2><button id="sync-close" type="button" aria-label="关闭同步观赛">×</button></div>
+        <p id="sync-info" role="status"></p>
+        <button type="button" id="sync-sound">开启比赛声音</button>
+      </dialog>
+      <dialog id="settings-dialog" aria-labelledby="settings-title">
+        <button type="button" id="settings-close"><span aria-hidden="true">⟵</span> 返回影院</button>
+        <button type="button" id="settings-fullscreen">全屏游玩</button>
+        <div class="settings-ticket">
+        <div class="settings-heading">
+          <h2 id="settings-title"><span>设置</span><img alt="" src="vendor/ticket/title.png" /></h2>
+        </div>
+        <div class="settings-layout">
+          <nav class="settings-tabs" role="tablist" aria-label="设置分类">
+            <button type="button" id="settings-tab-audio" role="tab" aria-selected="true" aria-controls="settings-audio"><span>声音</span></button>
+            <button type="button" id="settings-tab-controls" role="tab" aria-selected="false" aria-controls="settings-controls" tabindex="-1"><span>操作</span></button>
+            <button type="button" id="settings-tab-team" role="tab" aria-selected="false" aria-controls="settings-team-panel" tabindex="-1"><span>支持战队</span></button>
+            <button type="button" id="settings-tab-visuals" role="tab" aria-selected="false" aria-controls="settings-visuals" tabindex="-1"><span>画面</span></button>
+          </nav>
+          <div class="settings-content">
+            <section id="settings-audio" role="tabpanel" aria-labelledby="settings-tab-audio">
+              <div class="settings-group settings-range-setting">
+                <label class="settings-label" for="settings-match-volume"><span>比赛音量</span><img class="settings-print" alt="" src="vendor/ticket/match.png" /></label>
+                <input id="settings-match-volume" class="uiverse-range" type="range" min="0" max="100" value="65" />
+                <output for="settings-match-volume" id="settings-match-value">65%</output>
+              </div>
+              <div class="settings-group settings-voice-mode">
+                <label class="settings-label" for="voice-mode">麦克风模式</label>
+                <select id="voice-mode" aria-describedby="settings-mic-status">
+                  <option value="ptt" selected>按住 V 说话</option>
+                  <option value="open">自由麦（V 切换）</option>
+                  <option value="off">只收听</option>
+                </select>
+                <p id="settings-mic-status" role="status"></p>
+              </div>
+              <div class="settings-group settings-voice-mode">
+                <label class="settings-label" for="settings-noise-suppression">语音降噪</label>
+                <select id="settings-noise-suppression"><option value="on">开启</option><option value="off">关闭</option></select>
+              </div>
+              <div class="settings-group">
+                <h3><span>成员音量</span><img class="settings-print" alt="" src="vendor/ticket/members.png" /></h3>
+                <p id="settings-no-peers">房间有其他成员时，可在这里调节他们的音量。</p>
+                <div id="settings-peers"></div>
+              </div>
+            </section>
+            <section id="settings-controls" role="tabpanel" aria-labelledby="settings-tab-controls" hidden>
+              <div class="settings-group settings-range-setting">
+                <label class="settings-label" for="settings-sensitivity">鼠标灵敏度</label>
+                <input id="settings-sensitivity" class="uiverse-range" type="range" min="0.25" max="2.5" step="0.05" value="1" />
+                <output for="settings-sensitivity" id="settings-sensitivity-value">1.00×</output>
+              </div>
+              <div class="settings-group">
+                <div class="settings-label">
+                  <h3>键位</h3>
+                  <button type="button" class="settings-quiet" id="settings-reset-keys">恢复默认键位</button>
+                </div>
+                <p id="settings-binding-help">选择一个键位后按新键。Tab 和数字 1–9 用于物品栏。</p>
+                <p id="settings-binding-status" role="status" hidden></p>
+                <div id="settings-bindings"></div>
+              </div>
+            </section>
+            <section id="settings-visuals" role="tabpanel" aria-labelledby="settings-tab-visuals" hidden>
+              <label for="settings-material">影厅材质</label>
+              <select id="settings-material">
+                <option value="low">简化材质</option><option value="medium">纹理材质</option><option value="high">精细材质</option>
+              </select>
+              <label for="settings-resolution">3D 渲染分辨率</label>
+              <select id="settings-resolution" aria-describedby="settings-buffer-size">
+                <option value="native">原生 · 跟随窗口</option>
+                <option value="720">720p</option><option value="1080">1080p</option>
+                <option value="1440">2K · 1440p</option><option value="2160">4K · 2160p</option>
+              </select>
+              <p id="settings-buffer-size" role="status" style="grid-column: 1 / -1; margin: 0">等待读取渲染尺寸</p>
+              <label for="settings-vsync">垂直同步</label>
+              <input id="settings-vsync" type="checkbox" aria-describedby="settings-frame-help" />
+              <label for="settings-frame-limit">3D 帧率上限</label>
+              <select id="settings-frame-limit"></select>
+              <p id="settings-frame-help">开启同步后跟随浏览器刷新；关闭后独立绘制，实际显示帧率由浏览器和屏幕决定。</p>
+              <label for="settings-show-fps">全屏显示 FPS</label>
+              <input id="settings-show-fps" type="checkbox" />
+              <label for="settings-shadows">实时阴影</label>
+              <select id="settings-shadows">
+                <option value="off">关闭</option><option value="low">基础</option><option value="high">精细</option>
+              </select>
+              <label for="settings-atmosphere">影院光效</label>
+              <select id="settings-atmosphere">
+                <option value="off">关闭</option><option value="standard">标准 · 银幕溢光</option><option value="cinematic">电影级 · 溢光与泛光</option>
+              </select>
+            </section>
+            <section id="settings-team-panel" role="tabpanel" aria-labelledby="settings-tab-team" hidden>
+              <div class="settings-group">
+                <label class="settings-label" for="settings-team">支持战队</label>
+                <p id="settings-team-help">队名会显示给房间成员。门票保留入场时选择的战队。</p>
+                <select id="settings-team" aria-describedby="settings-team-help"></select>
+                <label class="avatar-color-choice">角色颜色<input id="settings-avatar-color" type="color" value="#15baa5" /></label>
+                <div class="settings-custom-team" id="settings-custom-row" hidden>
+                  <label for="settings-custom-team">战队名称</label>
+                  <input type="text" id="settings-custom-team" placeholder="输入队名" autocomplete="off" aria-describedby="settings-team-error" />
+                  <p id="settings-team-error" role="status" hidden></p>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+        <div class="settings-footer">
+          <button type="button" id="open-room-admin" class="settings-quiet" aria-haspopup="dialog" aria-controls="room-admin-dialog">房间管理</button>
+          <span id="settings-save-status" role="status">更改会自动保存</span>
+          <button type="button" id="settings-done" class="uiverse-push"><span class="uiverse-push-face"><span>完成</span><img class="settings-print" alt="" src="vendor/ticket/done.png" /></span></button>
+        </div>
+        </div>
+      </dialog>
+      <dialog id="room-admin-dialog" class="paper-dialog" aria-labelledby="room-admin-title">
+        <div class="picker-heading">
+          <h2 id="room-admin-title">房间管理</h2>
+          <button type="button" id="room-admin-close" aria-label="关闭房间管理">×</button>
+        </div>
+        <form id="room-admin-unlock">
+          <label for="room-admin-password">管理员密码</label>
+          <input type="password" id="room-admin-password" autocomplete="off" required autofocus />
+          <button type="submit" id="room-admin-verify">验证</button>
+        </form>
+        <form id="room-admin-channel-form" hidden>
+          <label for="room-admin-channel">全房直播频道</label>
+          <select id="room-admin-channel">
+            <option value="zh">B站主台</option>
+            <option value="bili1883358196">B站 CS-advent</option>
+            <option value="en">PGL 英语</option>
+            <option value="huya">虎牙 DANK1NG</option>
+          </select>
+          <button type="submit" id="room-admin-apply">切换频道</button>
+        </form>
+        <p id="room-admin-status" role="status"></p>
+      </dialog>
+    </main>
+    <footer>
+      <div id="settings-footer-move">W A S D 移动 · 左 Shift 按住疾跑 · Ctrl 蹲下 · 空格 跳跃</div>
+      <div id="settings-footer-watch">G 放大 / 返回</div>
+    </footer>
+    <script src="vendor/three.min.js"></script>
+    <script src="cinema-visuals.js"></script>
+    <script src="auditorium.js"></script>
+    <script src="lounge.js"></script>
+    <script src="seat-navigation.js"></script>
+    <script src="gear-model.js"></script>
+    <script src="avatar.js"></script>
+    <script src="broadcast.js"></script>
+    <script src="speech.js"></script>
+    <script src="settings.js"></script>
+    <script src="ticket-model.js"></script>
+    <script src="spectator-props.js"></script>
+    <script src="spectator-editor.js"></script>
+    <script src="inventory.js"></script>
+    <script type="module" src="anime-ui.js"></script>
+    <script src="room-chat.js"></script>
+    <script src="noise.js"></script>
+    <script src="voice.js"></script>
+    <script src="peers.js"></script>
+    <script src="room-client.js"></script>
+    <script src="watch-controls.js"></script>
+    <script src="movement.js"></script>
+    <script src="pings.js"></script>
+    <script src="game.js"></script>
+  </body>
+</html>

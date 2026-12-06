@@ -1,0 +1,5 @@
+# Cinema asset credits
+
+- [Fabric 026](https://ambientcg.com/view?id=Fabric026), [Fabric 028](https://ambientcg.com/view?id=Fabric028), and [Wood 028](https://ambientcg.com/view?id=Wood028) by ambientCG (Lennart Demes). [CC0 1.0 Universal](https://ambientcg.com/license). The original source maps were resized and converted to WebP for the red upholstery, curtains, carpeting, stage and wall panels.
+
+- Semibot character meshes and images are from **R.E.P.O.** by **semiwork**, extracted from the locally installed Steam game, `sharedassets0.assets`, `PlayerAvatar` prefab 2195. `semibot.bin` contains the default active shell, arms, legs, eyes, pupils, health display and three grabber claw instances with their original UVs and transformed normals. The numbered PNGs derive from textures 159 (albedo), 299 (tangent-space normals, unpacked and resized), 258 (health shadow) and 407 (health display). The cinema supplies its own posing, lighting and player tint. These game assets remain the property of their respective owners and are outside the ambientCG CC0 license.

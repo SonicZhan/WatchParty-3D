@@ -1,0 +1,14 @@
+[Unit]
+Description=Renew the Guansai game IP certificate
+Requires=guansai-ingress.service
+After=guansai-ingress.service network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/.local/share/guansai-ingress
+ExecStart=/home/ubuntu/.local/share/guansai-ingress/bin/lego run --path /home/ubuntu/.local/share/guansai-ingress/acme --accept-tos --account-id guansai-ingress --domains YOUR_SERVER_IP --http --http.webroot /home/ubuntu/.local/share/guansai-ingress/webroot --profile shortlived
+ExecStartPost=+/usr/bin/systemctl reload guansai-ingress.service
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes

@@ -1,0 +1,314 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import {runInNewContext} from 'node:vm';
+
+const script = readFileSync(new URL('../voice.js', import.meta.url), 'utf8');
+
+function harness(options = {}, mediaDevices) {
+  const buffers = [];
+  const connections = [];
+  let context;
+  let rtc;
+  let volume = 0.7;
+  let occlusion = 0;
+  function parameter(value = 0) {
+    return {
+      value, automation: 'initial',
+      cancelScheduledValues() {},
+      setValueAtTime(next) { this.value = next; this.automation = 'exact'; },
+      setTargetAtTime(next) { this.value = next; this.automation = 'target'; },
+    };
+  }
+  function node(params = {}) {
+    return {
+      ...params, outputs: [],
+      connect(output) { this.outputs.push(output); connections.push([this, output]); return output; },
+      disconnect() { this.outputs.length = 0; },
+    };
+  }
+  class AudioContext {
+    constructor() { context = this; }
+    state = 'suspended';
+    currentTime = 0;
+    destination = node();
+    resume() { this.state = 'running'; return Promise.resolve(); }
+    close() { this.state = 'closed'; return Promise.resolve(); }
+    addEventListener() {}
+    createGain() { return node({gain: parameter(1)}); }
+    createBiquadFilter() { return node({frequency: parameter()}); }
+    createStereoPanner() { return node({pan: parameter()}); }
+    createMediaStreamSource() { return node({rtc: true}); }
+    createBuffer(channels, samples) { return {getChannelData: () => new Float32Array(samples)}; }
+    createBufferSource() {
+      const clip = node({
+        start() { this.started = true; },
+        stop() { this.started = false; },
+      });
+      buffers.push(clip);
+      return clip;
+    }
+    decodeAudioData(bytes) { return Promise.resolve(bytes); }
+  }
+  class RTCPeerConnection {
+    constructor() { rtc = this; }
+    sender = {track: null, async replaceTrack(track) { this.track = track; }};
+    getTransceivers() { return [{receiver: {track: {kind: 'audio'}}, sender: this.sender}]; }
+    addTransceiver() {}
+    close() {}
+  }
+  const window = {AudioContext, RTCPeerConnection, addEventListener() {}, removeEventListener() {}};
+  runInNewContext(script, {
+    window, RTCPeerConnection, ArrayBuffer, Map, URL, performance, setTimeout, clearTimeout,
+    navigator: {userActivation: {isActive: true}, mediaDevices},
+    MediaStream: class {},
+    document: {
+      currentScript: {src: 'https://room.example/voice.js'},
+      createElement: () => ({play: async () => {}, pause() {}}),
+    },
+    fetch: async url => {
+      assert.equal(url.href, 'https://room.example/assets/audio/codex-complete.wav');
+      return {ok: true, arrayBuffer: async () => new ArrayBuffer(5)};
+    },
+    createSpeechMeter: () => ({input: node(), output: node(), reset() {}, disconnect() {}}),
+  });
+  return {
+    voice: window.createRoomVoice({sendFallback() {}, getPeerVolume: () => volume, occlusion: () => occlusion, ...options}),
+    buffers, connections,
+    get rtc() { return rtc; },
+    advance() { context.currentTime += 0.2; },
+    setVolume(value) { volume = value; },
+    setOcclusion(value) { occlusion = value; },
+  };
+}
+
+const at = (x, z = 0) => ({x, y: 1, z});
+
+test('relay sampler stays available on pause and terminates when its microphone is released', () => {
+  const source = readFileSync(new URL('../voice-worklet.js', import.meta.url), 'utf8');
+  let sampler;
+  runInNewContext(source, {
+    AudioWorkletProcessor: class { port = {}; },
+    registerProcessor(name, Processor) { sampler = new Processor(); },
+  });
+  sampler.port.onmessage({data: false});
+  assert.equal(sampler.process([]), true);
+  sampler.port.onmessage({data: null});
+  assert.equal(sampler.process([]), false);
+});
+
+test('open mute releases capture and discards late permission results without silencing playback', async () => {
+  let state;
+  const requests = [];
+  const room = harness({onStatus: next => { state = next; }}, {
+    getUserMedia: () => new Promise(resolve => requests.push(resolve)),
+  });
+  const {voice} = room;
+  function grant(index) {
+    const track = {readyState: 'live', addEventListener() {}, stop() { this.readyState = 'ended'; }};
+    requests[index]({getTracks: () => [track], getAudioTracks: () => [track]});
+    return track;
+  }
+  try {
+    voice.setIdentity('local');
+    voice.setPeers(['peer']);
+    const sender = room.rtc.sender;
+    const first = voice.setMode('open');
+    await voice.setMuted(true);
+    const second = voice.setMuted(false);
+    const live = grant(1);
+    assert.equal(await second, true);
+    const stale = grant(0);
+    assert.equal(await first, false);
+    assert.equal(stale.readyState, 'ended');
+    assert.equal(state.transmitting, true);
+    assert.equal(sender.track, live);
+    await voice.setMuted(true);
+    assert.equal(sender.track, null);
+    assert.equal(live.readyState, 'ended');
+    assert.equal(state.mode, 'open');
+    assert.equal(state.muted, true);
+    assert.equal(state.active, false);
+    assert.equal(state.listening, true);
+    assert.equal(voice.localLevel(), 0);
+    await voice.setMode('ptt');
+    assert.equal(requests.length, 2);
+    assert.equal(state.muted, false);
+    assert.equal(state.transmitting, false);
+    const firstPress = voice.setPtt(true);
+    voice.setPtt(false);
+    grant(2);
+    await firstPress;
+    assert.equal(state.transmitting, false);
+    voice.setPtt(true);
+    assert.equal(state.transmitting, true);
+  } finally {
+    voice.close();
+  }
+});
+
+test('admission requests the mic before identity and reuses a silent track for push-to-talk', async () => {
+  const requests = [];
+  let state;
+  const {voice} = harness({onStatus: value => { state = value; }}, {
+    getUserMedia: () => new Promise(resolve => requests.push(resolve)),
+  });
+  const grant = index => {
+    const track = {readyState: 'live', enabled: true, addEventListener() {}, stop() { this.readyState = 'ended'; }};
+    requests[index]({getTracks: () => [track], getAudioTracks: () => [track]});
+    return track;
+  };
+  try {
+    const skipped = voice.setMode('ptt', {requestMicrophone: true});
+    assert.equal(state.pending, true);
+    await voice.setMode('off');
+    const discarded = grant(0);
+    assert.equal(await skipped, false);
+    assert.equal(discarded.readyState, 'ended');
+
+    const admitted = voice.setMode('ptt', {requestMicrophone: true});
+    const track = grant(1);
+    assert.equal(await admitted, true);
+    assert.equal(track.enabled, false);
+    voice.setIdentity('self');
+    assert.equal(track.enabled, false);
+    voice.setPtt(true);
+    assert.equal(track.enabled, true);
+    voice.setPtt(false);
+    assert.equal(track.enabled, false);
+    assert.equal(requests.length, 2);
+  } finally { voice.close(); }
+});
+
+test('a mark starts once with voice off, tracks the listener and disconnects on completion', async () => {
+  const {voice, buffers, advance} = harness();
+  try {
+    voice.updateSpatial(at(24));
+    assert.equal(await voice.playMark(at(0)), false);
+    assert.equal(buffers.length, 0);
+    voice.updateSpatial(at(0));
+    assert.equal(await voice.playMark(at(2)), true);
+    assert.equal(buffers.length, 1);
+    const [clip] = buffers;
+    const [volume] = clip.outputs;
+    const [userGain] = volume.outputs;
+    const [pan] = userGain.outputs;
+    assert.equal(userGain.gain.value, 1);
+    const near = volume.gain.value;
+    assert.ok(near > 0 && pan.pan.value < 0);
+    advance();
+    voice.updateSpatial(at(18));
+    assert.ok(volume.gain.value > 0 && volume.gain.value < near && pan.pan.value > 0);
+    advance();
+    voice.updateSpatial(at(25));
+    assert.equal(volume.gain.value, 0);
+    assert.equal(volume.gain.automation, 'exact');
+    clip.onended();
+    assert.deepEqual(clip.outputs, []);
+    assert.deepEqual(volume.outputs, []);
+    assert.deepEqual(userGain.outputs, []);
+    assert.deepEqual(pan.outputs, []);
+  } finally {
+    voice.close();
+  }
+});
+
+test('live mark playback respects the sender slider while self marks bypass it', async () => {
+  const {voice, buffers, setVolume} = harness();
+  try {
+    voice.setIdentity('self');
+    await voice.setMode('off');
+    voice.updateSpatial(at(0));
+    setVolume(0);
+    assert.equal(await voice.playMark(at(2), at(0), 'peer'), true);
+    const remoteDistance = buffers[0].outputs[0];
+    const remoteVolume = remoteDistance.outputs[0].gain;
+    assert.ok(remoteDistance.gain.value > 0);
+    assert.equal(remoteVolume.value, 0);
+    assert.equal(await voice.playMark(at(2), at(0), 'self'), true);
+    const selfVolume = buffers[1].outputs[0].outputs[0].gain;
+    assert.equal(selfVolume.value, 1);
+    setVolume(0.35);
+    voice.updatePeerVolumes();
+    assert.equal(remoteVolume.value, 0.35);
+    assert.equal(selfVolume.value, 1);
+    setVolume(0);
+    voice.updatePeerVolumes();
+    assert.equal(remoteVolume.value, 0);
+    assert.equal(remoteVolume.automation, 'exact');
+  } finally {
+    voice.close();
+  }
+});
+
+test('RTC and queued PCM share an exact distance mute while peer volume and occlusion stay separate', async () => {
+  const rig = harness();
+  const {voice, buffers, connections, advance} = rig;
+  const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  try {
+    voice.setIdentity('self');
+    voice.setPeers([id]);
+    voice.updateSpatial(at(0), new Map([[id, at(2)]]));
+    await voice.resumeAudio();
+    rig.rtc.ontrack({track: {kind: 'audio', addEventListener() {}}});
+    voice.setForceRelay(true);
+    const packet = new ArrayBuffer(36 + 1280);
+    new Uint8Array(packet).set(Buffer.from(id, 'ascii'));
+    voice.handlePcm(packet);
+    assert.equal(buffers.length, 1);
+    const rtcSource = connections.find(([source]) => source.rtc)[0];
+    const [direct] = rtcSource.outputs;
+    const [pcm] = buffers[0].outputs;
+    const [tone] = direct.outputs;
+    assert.equal(pcm.outputs[0], tone);
+    const [distance] = tone.outputs;
+    const [user] = distance.outputs;
+    const unobstructed = distance.gain.value;
+    assert.ok(unobstructed > 0);
+    assert.equal(user.gain.value, 0.7);
+
+    rig.setOcclusion(0.5);
+    rig.setVolume(0.4);
+    voice.updatePeerVolumes();
+    advance();
+    voice.updateSpatial(at(0), {[id]: at(2)});
+    assert.ok(distance.gain.value < unobstructed && tone.frequency.value < 11000);
+    assert.equal(user.gain.value, 0.4);
+    advance();
+    voice.updateSpatial(at(0), {[id]: at(23)});
+    assert.equal(distance.gain.value, 0);
+    assert.equal(distance.gain.automation, 'exact');
+    rig.setOcclusion(0);
+    advance();
+    voice.updateSpatial(at(0), {[id]: at(2)});
+    assert.equal(distance.gain.value, unobstructed);
+    advance();
+    voice.updateSpatial(at(0), {});
+    assert.equal(distance.gain.value, 0);
+  } finally {
+    voice.close();
+  }
+});
+
+test('private pairs subscribe to PCM without constructing RTC in either join order', async () => {
+  for (const privateId of ['self', 'peer']) {
+    const subscriptions = [];
+    const signals = [];
+    const room = harness({sendFallback: m => subscriptions.push(m), sendSignal: m => signals.push(m)});
+    try {
+      const {voice} = room;
+      assert.equal(voice.supportsIPPrivacy, true);
+      if (privateId === 'self') voice.setIdentity('self');
+      voice.setPeers(['peer'], new Set([privateId]));
+      voice.setIdentity('self');
+      voice.setForceRelay(false);
+      await voice.handleSignal({from: 'peer', description: {type: 'offer'}});
+      await voice.handleSignal({from: 'peer', candidate: {}});
+      assert.equal(room.rtc, undefined);
+      assert.deepEqual(signals, []);
+      assert.deepEqual(subscriptions.map(m => [m.to, m.enabled]), [['peer', true]]);
+    } finally {
+      room.voice.close();
+    }
+  }
+});

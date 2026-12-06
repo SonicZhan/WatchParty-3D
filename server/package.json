@@ -1,0 +1,9 @@
+{
+  "name": "guansai-room",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node room.mjs" },
+  "dependencies": { "ws": "^8.18.0" }
+}

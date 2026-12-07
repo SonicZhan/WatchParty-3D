@@ -64,6 +64,10 @@
       version: 3,
       showFps: saved?.showFps === true,
       noiseSuppression: saved?.noiseSuppression !== false,
+      spatialAudio: saved?.spatialAudio !== false,
+      deafened: saved?.deafened === true,
+      micDeviceId: typeof saved?.micDeviceId === 'string' && saved.micDeviceId.length <= 256 ? saved.micDeviceId : '',
+      speakerDeviceId: typeof saved?.speakerDeviceId === 'string' && saved.speakerDeviceId.length <= 256 ? saved.speakerDeviceId : '',
       vsync: saved?.vsync !== false,
       frameLimit: frameLimits.includes(saved?.frameLimit) ? saved.frameLimit : 144,
       keys: Object.freeze(keys),
@@ -100,6 +104,96 @@
   const noiseSuppression = $('settings-noise-suppression');
   noiseSuppression.value = state.noiseSuppression ? 'on' : 'off';
   noiseSuppression.addEventListener('change', () => update({noiseSuppression:noiseSuppression.value === 'on'}));
+  const spatialAudio = $('settings-spatial-audio');
+  if (spatialAudio) {
+    spatialAudio.value = state.spatialAudio ? 'on' : 'off';
+    spatialAudio.addEventListener('change', () => update({spatialAudio:spatialAudio.value === 'on'}));
+  }
+  const deafenBtn = $('settings-deafen');
+  function renderDeafen() {
+    if (!deafenBtn) return;
+    deafenBtn.setAttribute('aria-pressed', String(state.deafened));
+    deafenBtn.textContent = state.deafened ? '已静音收听（点击恢复）' : '耳机收听中（点击一键静音）';
+  }
+  renderDeafen();
+  deafenBtn?.addEventListener('click', () => {
+    update({deafened:!state.deafened});
+    renderDeafen();
+  });
+  const micDeviceSelect = $('settings-mic-device');
+  const speakerDeviceSelect = $('settings-speaker-device');
+  const refreshDevicesBtn = $('settings-refresh-devices');
+  const canSetSinkId = typeof Audio === 'function' && typeof Audio.prototype?.setSinkId === 'function';
+  function populateDeviceSelect(select, devices, selectedId, fallbackLabel, unsupportedText = '') {
+    if (!select) return;
+    select.replaceChildren();
+    if (unsupportedText) {
+      select.add(new Option(unsupportedText, ''));
+      select.disabled = true;
+      return;
+    }
+    select.disabled = false;
+    select.add(new Option(fallbackLabel, ''));
+    let seenSelected = !selectedId;
+    devices.forEach((dev, idx) => {
+      if (!dev.deviceId) return;
+      const label = dev.label || `${fallbackLabel} ${idx + 1}`;
+      select.add(new Option(label, dev.deviceId));
+      if (dev.deviceId === selectedId) seenSelected = true;
+    });
+    if (!seenSelected && selectedId) {
+      select.add(new Option('已保存设备（未连接）', selectedId));
+    }
+    select.value = selectedId || '';
+  }
+  async function refreshAudioDevices() {
+    if (!micDeviceSelect && !speakerDeviceSelect) return;
+    let list = [];
+    if (navigator.mediaDevices?.enumerateDevices) {
+      try { list = await navigator.mediaDevices.enumerateDevices(); } catch {}
+    }
+    populateDeviceSelect(
+      micDeviceSelect,
+      list.filter(d => d.kind === 'audioinput'),
+      state.micDeviceId,
+      '系统默认麦克风'
+    );
+    populateDeviceSelect(
+      speakerDeviceSelect,
+      list.filter(d => d.kind === 'audiooutput'),
+      state.speakerDeviceId,
+      '系统默认扬声器',
+      canSetSinkId ? '' : '当前浏览器不支持切换输出设备'
+    );
+  }
+  micDeviceSelect?.addEventListener('change', () => update({micDeviceId:micDeviceSelect.value}));
+  speakerDeviceSelect?.addEventListener('change', () => update({speakerDeviceId:speakerDeviceSelect.value}));
+  refreshDevicesBtn?.addEventListener('click', () => void refreshAudioDevices());
+  try { navigator.mediaDevices?.addEventListener?.('devicechange', () => void refreshAudioDevices()); } catch {}
+  void refreshAudioDevices();
+
+  const micMeter = $('settings-mic-meter');
+  const micMeterFill = $('settings-mic-meter-fill');
+  let micMeterRaf = 0;
+  function stopMicMeter() {
+    if (micMeterRaf) {
+      cancelAnimationFrame(micMeterRaf);
+      micMeterRaf = 0;
+    }
+    if (micMeterFill) micMeterFill.style.width = '0%';
+    micMeter?.setAttribute('aria-valuenow', '0');
+  }
+  function tickMicMeter() {
+    if (!dialog.open) { stopMicMeter(); return; }
+    const raw = Number(window.cinemaVoiceLevel?.() || 0);
+    const pct = Math.max(0, Math.min(100, Math.round(raw * 100)));
+    if (micMeterFill) micMeterFill.style.width = pct + '%';
+    micMeter?.setAttribute('aria-valuenow', String(pct));
+    micMeterRaf = requestAnimationFrame(tickMicMeter);
+  }
+  function startMicMeter() {
+    if (micMeter && !micMeterRaf) micMeterRaf = requestAnimationFrame(tickMicMeter);
+  }
   showFps.checked = state.showFps;
   showFps.addEventListener('change', () => update({showFps:showFps.checked}));
   const vsync = $('settings-vsync');
@@ -407,26 +501,118 @@
   const adminDialog = $('room-admin-dialog');
   const adminUnlock = $('room-admin-unlock');
   const adminChannelForm = $('room-admin-channel-form');
+  const adminTools = $('room-admin-tools');
   const adminPassword = $('room-admin-password');
   const adminChannel = $('room-admin-channel');
+  const adminCustomFields = $('room-admin-custom-fields');
+  const adminCustomType = $('room-admin-custom-type');
+  const adminCustomUrl = $('room-admin-custom-url');
+  const adminCustomLabel = $('room-admin-custom-label');
+  const adminMembersList = $('room-admin-members');
+  const adminMuteAll = $('room-admin-mute-all');
+  const adminRefresh = $('room-admin-refresh');
+  const adminAnnounceForm = $('room-admin-announce-form');
+  const adminAnnounceInput = $('room-admin-announce-input');
+  const adminAnnounceClear = $('room-admin-announce-clear');
+  const adminCapacityForm = $('room-admin-capacity-form');
+  const adminCapacityInput = $('room-admin-capacity-input');
+  const adminRoomPasswordForm = $('room-admin-room-password-form');
+  const adminNewPassword = $('room-admin-new-password');
   const adminStatus = $('room-admin-status');
-  const roomChannels = ['zh','en','huya','bili1883358196'];
+  const roomChannels = ['zh','en','huya','bili1883358196','custom'];
   let adminQueue = Promise.resolve();
   let adminVisit = 0, adminOpen = false, adminBusy = false, adminUnlocked = false, channelRevision = 0;
   let confirmedChannel = 'zh';
+  let adminMembers = [];
+  let adminAllMuted = false;
 
+  function syncCustomFields() {
+    if (!adminCustomFields) return;
+    adminCustomFields.hidden = adminChannel.value !== 'custom';
+  }
+  function applyCustomSnapshot(customStream) {
+    if (!customStream || !adminCustomType || !adminCustomUrl || !adminCustomLabel) return;
+    if (customStream.type) adminCustomType.value = customStream.type;
+    adminCustomUrl.value = customStream.url || '';
+    adminCustomLabel.value = customStream.label || '';
+  }
+  function renderAdminMembers() {
+    if (!adminMembersList) return;
+    adminMembersList.replaceChildren();
+    if (!adminMembers.length) {
+      const empty = document.createElement('li');
+      empty.className = 'room-admin-empty';
+      empty.textContent = '当前房内暂无其他成员信息';
+      adminMembersList.append(empty);
+      return;
+    }
+    for (const member of adminMembers) {
+      const li = document.createElement('li');
+      li.className = 'room-admin-member';
+      const info = document.createElement('span');
+      info.className = 'room-admin-member-info';
+      const tags = [member.seat || '站立', member.muted ? '已禁麦' : (member.micOpen ? '麦开' : '闭麦')].join(' · ');
+      info.textContent = `${member.name} (${tags})`;
+      const actionsBox = document.createElement('div');
+      actionsBox.className = 'room-admin-member-actions';
+      const muteBtn = document.createElement('button');
+      muteBtn.type = 'button';
+      muteBtn.dataset.action = 'mute';
+      muteBtn.dataset.memberId = member.id;
+      muteBtn.dataset.muted = String(Boolean(member.muted));
+      muteBtn.textContent = member.muted ? '解禁' : '禁麦';
+      muteBtn.disabled = adminBusy;
+      const kickBtn = document.createElement('button');
+      kickBtn.type = 'button';
+      kickBtn.dataset.action = 'kick';
+      kickBtn.dataset.memberId = member.id;
+      kickBtn.textContent = '踢出';
+      kickBtn.disabled = adminBusy;
+      actionsBox.append(muteBtn, kickBtn);
+      li.append(info, actionsBox);
+      adminMembersList.append(li);
+    }
+  }
   function renderAdmin() {
     adminUnlock.hidden = adminUnlocked;
     adminChannelForm.hidden = !adminUnlocked;
+    if (adminTools) adminTools.hidden = !adminUnlocked;
+    syncCustomFields();
     $('room-admin-verify').disabled = adminBusy;
     $('room-admin-apply').disabled = adminBusy;
     const lockBtn = $('room-admin-lock');
     if (lockBtn) lockBtn.disabled = adminBusy;
     adminChannel.disabled = adminBusy;
+    if (adminCustomType) adminCustomType.disabled = adminBusy;
+    if (adminCustomUrl) adminCustomUrl.disabled = adminBusy;
+    if (adminCustomLabel) adminCustomLabel.disabled = adminBusy;
+    if (adminMuteAll) {
+      adminMuteAll.disabled = adminBusy;
+      adminMuteAll.textContent = adminAllMuted ? '解除全员禁麦' : '全员禁麦';
+    }
+    if (adminRefresh) adminRefresh.disabled = adminBusy;
+    if ($('room-admin-announce-send')) $('room-admin-announce-send').disabled = adminBusy;
+    if (adminAnnounceClear) adminAnnounceClear.disabled = adminBusy;
+    if ($('room-admin-capacity-apply')) $('room-admin-capacity-apply').disabled = adminBusy;
+    if ($('room-admin-password-apply')) $('room-admin-password-apply').disabled = adminBusy;
+    renderAdminMembers();
   }
+  adminChannel.addEventListener('change', syncCustomFields);
   function postAdmin(action, data) {
     return fetch(`/api/admin/${action}`, {method:'POST', credentials:'include',
       headers:{'content-type':'application/json'}, body:JSON.stringify(data), signal:AbortSignal.timeout(8000)});
+  }
+  function syncAdminStateSnapshot(result, revision, respectRevision = true) {
+    if (roomChannels.includes(result.channel) && (!respectRevision || revision === channelRevision)) {
+      confirmedChannel = result.channel;
+      adminChannel.value = confirmedChannel;
+    }
+    if (result.customStream) applyCustomSnapshot(result.customStream);
+    if (Array.isArray(result.members)) adminMembers = result.members;
+    if (Number.isInteger(result.capacity) && adminCapacityInput) adminCapacityInput.value = String(result.capacity);
+    if (result.announcement !== undefined && adminAnnounceInput && document.activeElement !== adminAnnounceInput) {
+      adminAnnounceInput.value = result.announcement?.text || '';
+    }
   }
   function checkAdminStatus() {
     const visit = adminVisit;
@@ -441,11 +627,8 @@
         if (!current() || !response.ok) return;
         const result = await response.json();
         if (!current() || !result.ok) return;
-        if (roomChannels.includes(result.channel) && revision === channelRevision) {
-          confirmedChannel = result.channel;
-          adminChannel.value = confirmedChannel;
-        }
         adminUnlocked = Boolean(result.unlocked);
+        syncAdminStateSnapshot(result, revision, true);
         adminStatus.textContent = '';
       } catch {
         /* Stay on unlock form if status check fails. */
@@ -466,7 +649,12 @@
     const current = () => visit === adminVisit && adminDialog.open;
     adminBusy = true;
     renderAdmin();
-    adminStatus.textContent = action === 'unlock' ? '正在验证…' : action === 'lock' ? '正在退出管理员…' : '正在切换…';
+    const busyLabels = {
+      unlock:'正在验证…', lock:'正在退出管理员…', channel:'正在切换…',
+      kick:'正在移除成员…', mute:'正在更新麦位权限…', announce:'正在更新公告…',
+      capacity:'正在保存人数上限…', password:'正在更新房间密码…'
+    };
+    adminStatus.textContent = busyLabels[action] || '正在处理…';
     adminQueue = adminQueue.then(async () => {
       if (!current()) return;
       try {
@@ -480,8 +668,22 @@
           adminUnlocked = false;
           renderAdmin();
           adminPassword.focus();
-          adminStatus.textContent = action === 'channel' ? '管理员验证已失效，请重新验证。' :
+          adminStatus.textContent = action !== 'unlock' ? '管理员验证已失效，请重新验证。' :
             response.status === 401 ? '管理员密码不正确，请重试。' : '当前房间无法验证管理员身份。';
+          return;
+        }
+        if (response.status === 400 || response.status === 404) {
+          const err = await response.json().catch(() => ({}));
+          const errorLabels = {
+            invalid_custom_stream:'自定义直播源格式或地址无效，请检查 B 站房号或 https:// 链接。',
+            cannot_kick_self:'不能踢出自己。',
+            cannot_mute_self:'不能对自己执行管理员禁麦。',
+            member_not_found:'该成员已离开房间。',
+            announcement_too_long:'公告最多 120 字。',
+            invalid_capacity:'房间人数上限需为 1–50 的整数。',
+            invalid_password:'房间密码须为 8 位以上有效字符。'
+          };
+          adminStatus.textContent = errorLabels[err.error] || '请求参数无效，请检查输入。';
           return;
         }
         if (!response.ok) throw Error('Admin request failed');
@@ -491,13 +693,29 @@
         if (!result.ok || (action === 'channel' && !hasChannel)) throw Error('Invalid admin response');
         if (hasChannel && revision === channelRevision) confirmedChannel = result.channel;
         adminChannel.value = confirmedChannel;
+        syncAdminStateSnapshot(result, revision, true);
         if (action === 'unlock') {
           adminUnlocked = true;
           adminStatus.textContent = '已解锁（本机当前账号后续免密）';
         } else if (action === 'lock') {
           adminUnlocked = false;
           adminStatus.textContent = '已取消本机管理员免密。';
-        } else adminStatus.textContent = '已切换全房直播频道。';
+        } else if (action === 'channel') {
+          adminStatus.textContent = '已切换全房直播频道。';
+        } else if (action === 'kick') {
+          adminStatus.textContent = '已将该成员移出房间。';
+        } else if (action === 'mute') {
+          if (data?.all) adminAllMuted = Boolean(data.muted);
+          adminStatus.textContent = data?.all ? (data.muted ? '已全员禁麦。' : '已解除全员禁麦。') : (data?.muted ? '已禁麦该成员。' : '已解除该成员禁麦。');
+        } else if (action === 'announce') {
+          if (adminAnnounceInput) adminAnnounceInput.value = result.announcement?.text || '';
+          adminStatus.textContent = result.announcement ? '已发布全房公告。' : '已清除全房公告。';
+        } else if (action === 'capacity') {
+          adminStatus.textContent = `已更新房间人数上限为 ${result.capacity} 人。`;
+        } else if (action === 'password') {
+          if (adminNewPassword) adminNewPassword.value = '';
+          adminStatus.textContent = '已更新房间密码，新密码对后续登录生效。';
+        }
       } catch {
         if (current()) adminStatus.textContent = '房间服务暂时无法完成操作，请重试。';
       } finally {
@@ -514,6 +732,7 @@
     if (adminDialog.open) return;
     if (roomChannels.includes(window.cinemaRoomChannel)) confirmedChannel = window.cinemaRoomChannel;
     adminChannel.value = confirmedChannel;
+    if (window.cinemaCustomStream) applyCustomSnapshot(window.cinemaCustomStream);
     adminStatus.textContent = '';
     renderAdmin();
     adminDialog.showModal();
@@ -525,12 +744,48 @@
     adminOpen = false;
     adminVisit++;
     adminPassword.value = '';
+    if (adminNewPassword) adminNewPassword.value = '';
     adminStatus.textContent = '';
     adminBusy = false;
     renderAdmin();
   }
   $('room-admin-lock')?.addEventListener('click', () => {
     if (adminUnlocked && !adminBusy) void administer('lock', {});
+  });
+  adminRefresh?.addEventListener('click', () => {
+    if (adminUnlocked && !adminBusy) checkAdminStatus();
+  });
+  adminMuteAll?.addEventListener('click', () => {
+    if (adminUnlocked && !adminBusy) void administer('mute', { all:true, muted:!adminAllMuted });
+  });
+  adminMembersList?.addEventListener('click', event => {
+    const btn = event.target.closest('button[data-action]');
+    if (!btn || !adminUnlocked || adminBusy) return;
+    const memberId = btn.dataset.memberId;
+    if (btn.dataset.action === 'kick') {
+      void administer('kick', { memberId });
+    } else if (btn.dataset.action === 'mute') {
+      void administer('mute', { memberId, muted: btn.dataset.muted !== 'true' });
+    }
+  });
+  adminAnnounceForm?.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!adminUnlocked || adminBusy) return;
+    void administer('announce', { text: adminAnnounceInput?.value || '' });
+  });
+  adminAnnounceClear?.addEventListener('click', () => {
+    if (!adminUnlocked || adminBusy) return;
+    void administer('announce', { text: '' });
+  });
+  adminCapacityForm?.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!adminUnlocked || adminBusy) return;
+    void administer('capacity', { capacity: Number(adminCapacityInput?.value) });
+  });
+  adminRoomPasswordForm?.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!adminUnlocked || adminBusy || !adminNewPassword?.value) return;
+    void administer('password', { password: adminNewPassword.value });
   });
   function closeAdmin() {
     adminDialog.close();
@@ -550,15 +805,33 @@
   });
   adminChannelForm.addEventListener('submit', event => {
     event.preventDefault();
-    if (adminUnlocked && roomChannels.includes(adminChannel.value)) {
-      void administer('channel',{channel:adminChannel.value});
+    if (!adminUnlocked || !roomChannels.includes(adminChannel.value)) return;
+    if (adminChannel.value === 'custom') {
+      const url = (adminCustomUrl?.value || '').trim();
+      if (!url) {
+        adminStatus.textContent = '请输入自定义直播间号或流地址。';
+        adminCustomUrl?.focus();
+        return;
+      }
+      void administer('channel', {
+        channel:'custom',
+        customStream:{
+          type:adminCustomType?.value || 'hls',
+          url,
+          label:(adminCustomLabel?.value || '').trim()
+        }
+      });
+      return;
     }
+    void administer('channel',{channel:adminChannel.value});
   });
   window.addEventListener('cinema-room-channel', event => {
     if (!roomChannels.includes(event.detail?.channel)) return;
     channelRevision++;
     confirmedChannel = event.detail.channel;
     adminChannel.value = confirmedChannel;
+    if (event.detail.customStream) applyCustomSnapshot(event.detail.customStream);
+    syncCustomFields();
   });
 
   function open(focusAfterClose = document.activeElement) {
@@ -566,6 +839,8 @@
     returnFocus = focusAfterClose;
     if (document.pointerLockElement) document.exitPointerLock();
     dialog.showModal();
+    void refreshAudioDevices();
+    startMicMeter();
     document.dispatchEvent(new Event('cinema-settings-open', { bubbles: true }));
     tabs.find(tab => tab.getAttribute('aria-selected') === 'true').focus();
   }
@@ -593,6 +868,7 @@
     dialog.close();
   });
   dialog.addEventListener('close', () => {
+    stopMicMeter();
     if (adminDialog.open) closeAdmin();
     finishBinding();
     (returnFocus?.isConnected ? returnFocus : openButton).focus({ preventScroll: true });

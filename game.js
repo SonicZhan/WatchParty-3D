@@ -1056,6 +1056,40 @@
     b.addEventListener('pointerup', (e) => touchKeys.delete(e.pointerId));
     b.addEventListener('pointercancel', (e) => touchKeys.delete(e.pointerId));
   });
+  const touchUseProp = document.getElementById('touch-use-prop');
+  if (touchUseProp) {
+    const releaseTouchProp = () => {
+      propRaised = false;
+      releaseTicketButtons(0);
+    };
+    touchUseProp.addEventListener('pointerdown', (e) => {
+      if (focused || room.joining || document.querySelector('dialog[open]')) return;
+      const item = heldItem();
+      if (!item) { notifyMode('请先选中手持道具'); return; }
+      e.preventDefault();
+      touchUseProp.setPointerCapture(e.pointerId);
+      if (item === 'flashlight') {
+        flashlightOn = !flashlightOn;
+      } else if (item === 'binoculars') {
+        if (view === 'first' || (view === 'follow' && phase === 'sit')) propRaised = 'binoculars';
+        else notifyMode('请先切换第一人称视角使用望远镜');
+      } else if (item === 'lightboard' || item === 'artboard') {
+        propRaised = item;
+      } else if (item === 'ticket') {
+        heldTicketButtons |= 1;
+        setTicketAction('inspect');
+      }
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      touchUseProp.addEventListener(ev, releaseTouchProp);
+    }
+  }
+  const touchPingBtn = document.getElementById('touch-ping');
+  touchPingBtn?.addEventListener('pointerdown', (e) => {
+    if (room.joining || document.querySelector('dialog[open]')) return;
+    e.preventDefault();
+    markSurface();
+  });
   let drag = null;
   document.addEventListener('cinema-settings-open', () => { releaseInputs(); room.voice.setPtt(false); });
   let lastVisuals;

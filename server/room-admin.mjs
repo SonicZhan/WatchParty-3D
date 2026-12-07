@@ -2,7 +2,8 @@ import {createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {readFile,rename,unlink,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
-const channels=new Set(['zh','en','huya','bili1883358196']);
+const channels=new Set(['zh','en','huya','bili1883358196','custom']);
+const customTypes=new Set(['bili','hls','flv','iframe']);
 const grantMs=10*60_000;
 const persistSeconds=180*86400;
 
@@ -11,11 +12,62 @@ async function optionalFile(filename) {
   catch(error) {if(error.code==='ENOENT')return null;throw error;}
 }
 
-export async function createRoomAdmin({dataDir,roomId='',publicOrigin='',session,originOK,body,reply,broadcast}) {
+function cleanText(value,max) {
+  if(typeof value!=='string')return '';
+  const text=value.normalize('NFKC').trim();
+  return Array.from(text).length<=max && !/[\p{Cc}\p{Cf}]/u.test(text) ? text : '';
+}
+
+export function validateCustomStream(input) {
+  if(!input || typeof input!=='object')return null;
+  const type=input.type;
+  if(!customTypes.has(type))return null;
+  const rawUrl=typeof input.url==='string' ? input.url.trim() : '';
+  if(!rawUrl || rawUrl.length>2048 || /[\p{Cc}\p{Cf}\s]/u.test(rawUrl))return null;
+  const label=cleanText(typeof input.label==='string' ? input.label : '',40) || '自定义直播源';
+  if(type==='bili') {
+    let roomId='';
+    if(/^[0-9]{1,12}$/.test(rawUrl)) roomId=rawUrl;
+    else {
+      try {
+        const parsed=new URL(rawUrl);
+        if(parsed.protocol==='https:' && parsed.hostname==='live.bilibili.com') {
+          const match=parsed.pathname.match(/^\/([0-9]{1,12})(?:\/|$)/);
+          if(match) roomId=match[1];
+        }
+      } catch {return null;}
+    }
+    if(!roomId)return null;
+    return {type:'bili',url:roomId,label};
+  }
+  let parsed;
+  try {parsed=new URL(rawUrl);} catch {return null;}
+  const isLocalHttp=parsed.protocol==='http:' && (parsed.hostname==='127.0.0.1' || parsed.hostname==='localhost');
+  if(parsed.protocol!=='https:' && !isLocalHttp)return null;
+  return {type,url:parsed.href,label};
+}
+
+export async function createRoomAdmin({
+  dataDir,roomId='',publicOrigin='',session,originOK,body,reply,broadcast,
+  listMembers=()=>[],kickMember,muteMember,muteAll,
+  getAnnouncement=()=>null,setAnnouncement,
+  getCapacity=()=>12,setCapacity,updateRoomPassword
+}) {
   const filename=path.join(dataDir,'channel.json');
   const saved=await optionalFile(filename);
-  let channel=saved===null ? 'zh' : JSON.parse(saved).channel;
-  if(!channels.has(channel))throw Error('Invalid channel.json');
+  let channel='zh';
+  let customStream=null;
+  if(saved!==null) {
+    const parsed=JSON.parse(saved);
+    channel=parsed.channel;
+    if(!channels.has(channel))throw Error('Invalid channel.json');
+    if(channel==='custom') {
+      customStream=validateCustomStream(parsed.customStream);
+      if(!customStream)throw Error('Invalid channel.json customStream');
+    } else if(parsed.customStream) {
+      customStream=validateCustomStream(parsed.customStream);
+    }
+  }
   const secret=process.env.ROOM_ADMIN_PASSWORD ?? (await optionalFile(path.join(dataDir,'admin-password')))?.replace(/[\r\n]+$/u,'');
   const key=randomBytes(32);
   const digest=value=>createHmac('sha256',key).update(value).digest();
@@ -55,22 +107,43 @@ export async function createRoomAdmin({dataDir,roomId='',publicOrigin='',session
     if(!expected || !user)return false;
     return user.adminUntil>Date.now() || hasValidAdminCookie(req,user);
   }
+  function stateSnapshot(unlocked=true) {
+    return {
+      ok:true,
+      unlocked,
+      channel,
+      customStream,
+      capacity:getCapacity(),
+      announcement:getAnnouncement(),
+      members:unlocked ? listMembers() : []
+    };
+  }
 
-  async function commit(req,user,next) {
+  async function commit(req,user,nextChannel,nextCustom) {
     if(session(req)!==user || !isAdmin(req,user))return 403;
-    if(next===channel)return 200;
+    const resolvedCustom=nextChannel==='custom' ? nextCustom : (nextCustom ?? customStream);
+    const sameChannel=nextChannel===channel;
+    const sameCustom=JSON.stringify(resolvedCustom)===JSON.stringify(customStream);
+    if(sameChannel && sameCustom)return 200;
+    const payload=resolvedCustom ? {channel:nextChannel,customStream:resolvedCustom} : {channel:nextChannel};
     const temp=filename+'.'+randomUUID()+'.tmp';
     try {
-      await writeFile(temp,JSON.stringify({channel:next}),{flag:'wx',mode:0o600});
+      await writeFile(temp,JSON.stringify(payload),{flag:'wx',mode:0o600});
       await rename(temp,filename);
     } catch {
       await unlink(temp).catch(()=>{});
       return 503;
     }
-    channel=next;
-    broadcast({type:'channel',channel});
+    channel=nextChannel;
+    customStream=resolvedCustom;
+    broadcast({type:'channel',channel,customStream});
     return 200;
   }
+
+  const adminRoutes=new Set([
+    '/api/admin/channel','/api/admin/unlock','/api/admin/lock',
+    '/api/admin/kick','/api/admin/mute','/api/admin/announce','/api/admin/password','/api/admin/capacity'
+  ]);
 
   async function route(req,res,route) {
     if(route==='/api/admin/status') {
@@ -79,9 +152,9 @@ export async function createRoomAdmin({dataDir,roomId='',publicOrigin='',session
       if(!user)return reply(res,401,{error:'login_required'});
       const unlocked=isAdmin(req,user);
       if(unlocked) user.adminUntil=Math.min(user.until,Date.now()+grantMs);
-      return reply(res,200,{ok:true,unlocked,channel});
+      return reply(res,200,stateSnapshot(unlocked));
     }
-    if(!['/api/admin/channel','/api/admin/unlock','/api/admin/lock'].includes(route))
+    if(!adminRoutes.has(route))
       return reply(res,404,{error:'not_found'});
     if(req.method!=='POST')return reply(res,405,{error:'method_not_allowed'});
     if(!originOK(req,true))return reply(res,403,{error:'invalid_origin'});
@@ -110,17 +183,71 @@ export async function createRoomAdmin({dataDir,roomId='',publicOrigin='',session
       delete user.adminAttempts;
       user.adminUntil=Math.min(user.until,now+grantMs);
       if(persistKey && user.voiceKey) res.setHeader('Set-Cookie',issueAdminCookie(req,user.voiceKey,now));
-      return reply(res,200,{ok:true,channel});
+      return reply(res,200,stateSnapshot(true));
     }
     if(!isAdmin(req,user))return reply(res,403,{error:'admin_required'});
     const data=await body(req);
-    if(!channels.has(data?.channel))return reply(res,400,{error:'invalid_channel'});
-    const job=writes.then(()=>commit(req,user,data.channel));
-    writes=job.catch(()=>{});
-    const code=await job;
-    if(code===403)return reply(res,403,{error:'admin_required'});
-    if(code!==200)return reply(res,503,{error:'channel_save_failed'});
-    return reply(res,200,{ok:true,channel:data.channel});
+    if(route==='/api/admin/channel') {
+      if(!channels.has(data?.channel))return reply(res,400,{error:'invalid_channel'});
+      let nextCustom=null;
+      if(data.channel==='custom') {
+        nextCustom=validateCustomStream(data.customStream);
+        if(!nextCustom)return reply(res,400,{error:'invalid_custom_stream'});
+      }
+      const job=writes.then(()=>commit(req,user,data.channel,nextCustom));
+      writes=job.catch(()=>{});
+      const code=await job;
+      if(code===403)return reply(res,403,{error:'admin_required'});
+      if(code!==200)return reply(res,503,{error:'channel_save_failed'});
+      return reply(res,200,{ok:true,channel,customStream});
+    }
+    if(route==='/api/admin/kick') {
+      if(!kickMember || typeof data?.memberId!=='string' || !data.memberId)return reply(res,400,{error:'invalid_member'});
+      const result=kickMember(data.memberId,user);
+      if(!result?.ok)return reply(res,result?.status || 400,{error:result?.error || 'kick_failed'});
+      return reply(res,200,{ok:true,members:listMembers()});
+    }
+    if(route==='/api/admin/mute') {
+      const muted=data?.muted!==false;
+      if(data?.all===true) {
+        if(!muteAll)return reply(res,501,{error:'mute_unavailable'});
+        muteAll(muted,user);
+        return reply(res,200,{ok:true,members:listMembers()});
+      }
+      if(!muteMember || typeof data?.memberId!=='string' || !data.memberId)return reply(res,400,{error:'invalid_member'});
+      const result=muteMember(data.memberId,muted,user);
+      if(!result?.ok)return reply(res,result?.status || 400,{error:result?.error || 'mute_failed'});
+      return reply(res,200,{ok:true,members:listMembers()});
+    }
+    if(route==='/api/admin/announce') {
+      if(!setAnnouncement || typeof data?.text!=='string')return reply(res,400,{error:'invalid_announcement'});
+      const normalized=data.text.normalize('NFKC').replace(/[\p{Cc}\p{Cf}]/gu,' ').trim();
+      if(Array.from(normalized).length>120)return reply(res,400,{error:'announcement_too_long'});
+      const announcement=setAnnouncement(normalized,user.name);
+      return reply(res,200,{ok:true,announcement});
+    }
+    if(route==='/api/admin/capacity') {
+      const n=Number(data?.capacity);
+      if(!setCapacity || !Number.isInteger(n) || n<1 || n>50)return reply(res,400,{error:'invalid_capacity'});
+      setCapacity(n);
+      return reply(res,200,{ok:true,capacity:getCapacity()});
+    }
+    if(route==='/api/admin/password') {
+      if(!updateRoomPassword || typeof data?.password!=='string')return reply(res,400,{error:'invalid_password'});
+      const bytes=Buffer.byteLength(data.password);
+      if(data.password.length<8 || bytes>256)return reply(res,400,{error:'invalid_password'});
+      try {
+        await updateRoomPassword(data.password);
+      } catch {
+        return reply(res,503,{error:'password_save_failed'});
+      }
+      return reply(res,200,{ok:true});
+    }
   }
-  return {route,managed:Boolean(expected),get channel(){return channel;}};
+  return {
+    route,
+    managed:Boolean(expected),
+    get channel(){return channel;},
+    get customStream(){return customStream;}
+  };
 }

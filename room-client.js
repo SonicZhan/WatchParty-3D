@@ -471,10 +471,26 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     listener = null;
     drawState();
   }
-  function applyRoomChannel(channel) {
-    if (!['zh','en','huya','bili1883358196'].includes(channel) || channel === window.cinemaRoomChannel) return;
+  function renderAnnouncement(announcement) {
+    const barEl = el('room-announcement');
+    const textEl = el('room-announcement-text');
+    if (!barEl || !textEl) return;
+    const text = announcement?.text || '';
+    textEl.textContent = text;
+    barEl.hidden = !text;
+  }
+  el('room-announcement-close')?.addEventListener('click', () => {
+    const barEl = el('room-announcement');
+    if (barEl) barEl.hidden = true;
+  });
+  function applyRoomChannel(channel, customStream = null) {
+    if (!['zh','en','huya','bili1883358196','custom'].includes(channel)) return;
+    const nextSig = channel === 'custom' && customStream ? JSON.stringify(customStream) : '';
+    const prevSig = window.cinemaRoomChannel === 'custom' && window.cinemaCustomStream ? JSON.stringify(window.cinemaCustomStream) : '';
+    if (channel === window.cinemaRoomChannel && nextSig === prevSig) return;
     window.cinemaRoomChannel = channel;
-    window.dispatchEvent(new CustomEvent('cinema-room-channel',{detail:{channel}}));
+    window.cinemaCustomStream = channel === 'custom' ? customStream : null;
+    window.dispatchEvent(new CustomEvent('cinema-room-channel',{detail:{channel, customStream:window.cinemaCustomStream}}));
   }
   function receive(m) {
     if (m.type === 'welcome') {
@@ -491,7 +507,8 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       }
       selfId = m.selfId;
       window.dispatchEvent(new CustomEvent('cinema-chat-history',{detail:m.chat || []}));
-      applyRoomChannel(m.channel);
+      applyRoomChannel(m.channel, m.customStream || null);
+      renderAnnouncement(m.announcement || null);
       retry = 0;
       for (const p of m.peers) {
         peers.set(p.id, p);
@@ -527,7 +544,31 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       if(peer){peer.propDesign=m.design;audience.setPropDesign(m.id,m.design);}
       return;
     }
-    if (m.type === 'channel') { applyRoomChannel(m.channel); return; }
+    if (m.type === 'kicked') {
+      intent = false;
+      connectionEpoch++;
+      clearAutoRoom(roomInfo?.roomId);
+      try { if (roomInfo?.roomId) sessionStorage.removeItem('cinema-joined-' + roomInfo.roomId); } catch {}
+      clearTimeout(timer);
+      socket?.close();
+      socket = null;
+      voice.setMode('off');
+      reset();
+      status(m.reason || '已被房主移出房间');
+      show();
+      return;
+    }
+    if (m.type === 'admin-mute') {
+      if (m.muted) {
+        voice.setMode('off');
+        notify('房主已将你的麦克风静音');
+      } else {
+        notify('房主已解除你的禁麦');
+      }
+      return;
+    }
+    if (m.type === 'announcement') { renderAnnouncement(m.announcement || null); return; }
+    if (m.type === 'channel') { applyRoomChannel(m.channel, m.customStream || null); return; }
     if (m.type === 'mark') {
       onMark?.(m.mark, true);
       voice.playMark(m.mark.origin, listener, m.mark.playerId);
@@ -593,7 +634,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     const info = await r.json();
     if (!info.roomId) throw Error('无法读取房间号');
     roomInfo = info;
-    if (!selfId) applyRoomChannel(info.channel);
+    if (!selfId) applyRoomChannel(info.channel, info.customStream || null);
     if (!dialog.open) {
       applyRememberedPasswordMask(info.rememberedName);
       const rememberBox = el('room-remember');
@@ -798,9 +839,26 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     }
   };
   relayInput.onchange = () => { manualRelay=relayInput.checked; voice.setForceRelay(manualRelay); };
-  let lastTeam, lastColor;
+  let lastTeam, lastColor, lastSpatial, lastDeafened, lastMicDeviceId, lastSpeakerDeviceId;
+  window.cinemaVoiceLevel = () => voice.localLevel();
   settings?.subscribe(s=>{
     voice.updatePeerVolumes();
+    if (s.spatialAudio !== lastSpatial) {
+      lastSpatial = s.spatialAudio;
+      voice.setSpatialEnabled?.(s.spatialAudio);
+    }
+    if (s.deafened !== lastDeafened) {
+      lastDeafened = s.deafened;
+      voice.setDeafened?.(s.deafened);
+    }
+    if (s.micDeviceId !== lastMicDeviceId) {
+      lastMicDeviceId = s.micDeviceId;
+      voice.setInputDevice?.(s.micDeviceId);
+    }
+    if (s.speakerDeviceId !== lastSpeakerDeviceId) {
+      lastSpeakerDeviceId = s.speakerDeviceId;
+      voice.setOutputDevice?.(s.speakerDeviceId);
+    }
     if(selfId && s.team!==lastTeam)send({type:'support',team:s.team});
     if(selfId && s.avatarColor!==lastColor)send({type:'avatar-color',color:s.avatarColor});
     lastTeam=s.team;

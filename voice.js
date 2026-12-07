@@ -100,6 +100,10 @@
     let previousStatus = '';
     let markBuffer = null;
     let markSession = 0;
+    let spatialEnabled = true;
+    let deafened = false;
+    let inputDeviceId = '';
+    let outputDeviceId = '';
 
     function streamTrack() {
       const track = (denoiser?.stream || input)?.getAudioTracks()[0];
@@ -119,6 +123,7 @@
       const next = {
         mode, muted, active: Boolean(track), transmitting: Boolean(track?.enabled), pending, error,
         receiving, connections, relaying, forceRelay, supported: available, listening: context?.state === 'running', noiseMode,
+        spatialEnabled, deafened,
       };
       const value = JSON.stringify(next);
       if (value !== previousStatus) {
@@ -181,7 +186,7 @@
         tone.type = 'lowpass';
         tone.frequency.value = 11000;
         const volume = context.createGain();
-        volume.gain.value = 0;
+        volume.gain.value = !deafened && !spatialEnabled ? 1 : 0;
         const userGain = context.createGain();
         userGain.gain.value = getPeerVolume(peer.id);
         const pan = context.createStereoPanner?.() || null;
@@ -247,6 +252,9 @@
       try {
         if (!context) {
           context = new Audio();
+          if (outputDeviceId && typeof context.setSinkId === 'function') {
+            context.setSinkId(outputDeviceId).catch(() => {});
+          }
           meterSink = context.createGain();
           meterSink.gain.value = 0;
           meterSink.connect(context.destination);
@@ -297,7 +305,7 @@
     }
 
     async function playMark(origin, listener = spatial?.listener, playerId) {
-      if (!sourceOffset(listener, origin) || !Audio || disposed) return false;
+      if (deafened || !sourceOffset(listener, origin) || !Audio || disposed) return false;
       const requestedAt = performance.now();
       const session = markSession;
       if (context?.state !== 'running') {
@@ -405,8 +413,14 @@
       const current = ++request;
       publish();
       try {
+        const audioConstraints = {
+          echoCancellation: true,
+          noiseSuppression: noiseEnabled && (noiseFailed || !window.createNoiseSuppressor),
+          autoGainControl: true,
+        };
+        if (inputDeviceId) audioConstraints.deviceId = { ideal: inputDeviceId };
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: noiseEnabled && (noiseFailed || !window.createNoiseSuppressor), autoGainControl: true },
+          audio: audioConstraints,
           video: false,
         });
         if (request !== current || disposed || mode === 'off') {
@@ -764,8 +778,29 @@
       const time = context.currentTime;
       if (time - lastUpdate < 0.03) return;
       lastUpdate = time;
+      if (deafened) {
+        for (const sound of markSounds) {
+          sound.volume.gain.cancelScheduledValues(time);
+          sound.volume.gain.setValueAtTime(0, time);
+        }
+        for (const peer of peers.values()) {
+          if (!peer.audio) continue;
+          peer.audio.volume.gain.cancelScheduledValues(time);
+          peer.audio.volume.gain.setValueAtTime(0, time);
+        }
+        return;
+      }
       for (const sound of markSounds) {
         applySpatialGain(sound, sourceOffset(listener, sound.origin), time, 0);
+      }
+      if (!spatialEnabled) {
+        for (const peer of peers.values()) {
+          if (!peer.audio) continue;
+          peer.audio.volume.gain.setTargetAtTime(1, time, 0.04);
+          peer.audio.pan?.pan.setTargetAtTime(0, time, 0.04);
+          peer.audio.tone.frequency.setTargetAtTime(11000, time, 0.05);
+        }
+        return;
       }
       for (const peer of peers.values()) {
         if (!peer.audio) continue;
@@ -782,6 +817,68 @@
         }
         applySpatialGain(peer.audio, offset, time, peer.blocked);
         peer.audio.tone.frequency.setTargetAtTime(11000 - 9200 * peer.blocked, time, 0.095);
+      }
+    }
+
+    function applyDirectAudioModes() {
+      if (!context) return;
+      const time = context.currentTime;
+      if (deafened) {
+        for (const sound of markSounds) {
+          sound.volume.gain.cancelScheduledValues(time);
+          sound.volume.gain.setValueAtTime(0, time);
+        }
+        for (const peer of peers.values()) {
+          if (!peer.audio) continue;
+          peer.audio.volume.gain.cancelScheduledValues(time);
+          peer.audio.volume.gain.setValueAtTime(0, time);
+        }
+        return;
+      }
+      lastUpdate = -Infinity;
+      if (spatial) {
+        updateSpatial(spatial.listener, spatial.positions);
+      } else if (!spatialEnabled) {
+        for (const peer of peers.values()) {
+          if (!peer.audio) continue;
+          peer.audio.volume.gain.setTargetAtTime(1, time, 0.04);
+          peer.audio.pan?.pan.setTargetAtTime(0, time, 0.04);
+          peer.audio.tone.frequency.setTargetAtTime(11000, time, 0.05);
+        }
+      }
+    }
+
+    function setSpatialEnabled(enabled) {
+      spatialEnabled = Boolean(enabled);
+      lastUpdate = -Infinity;
+      applyDirectAudioModes();
+      publish();
+    }
+
+    function setDeafened(next) {
+      deafened = Boolean(next);
+      lastUpdate = -Infinity;
+      applyDirectAudioModes();
+      publish();
+    }
+
+    function setInputDevice(deviceId) {
+      const nextId = typeof deviceId === 'string' ? deviceId : '';
+      if (nextId === inputDeviceId) return;
+      inputDeviceId = nextId;
+      if (input && mode !== 'off' && !muted) {
+        const prevMode = mode;
+        stopInput();
+        void setMode(prevMode, { requestMicrophone: true });
+      }
+    }
+
+    function setOutputDevice(deviceId) {
+      const nextId = typeof deviceId === 'string' ? deviceId : '';
+      if (nextId === outputDeviceId) return;
+      outputDeviceId = nextId;
+      if (context && typeof context.setSinkId === 'function') {
+        context.setSinkId(outputDeviceId).catch(() => {});
       }
     }
 
@@ -815,7 +912,12 @@
     }
     return {
       setNoiseEnabled,
+      setSpatialEnabled,
+      setDeafened,
+      setInputDevice,
+      setOutputDevice,
       supportsIPPrivacy: true,
+      supportsOutputDevice: typeof Audio === 'function' && typeof Audio.prototype?.setSinkId === 'function',
       setIdentity, setPeers, handleSignal, handlePcm, setForceRelay, setMode, setMuted, setPtt, resumeAudio, playMark, updateSpatial, updatePeerVolumes, close,
       localLevel: () => {
         const track = streamTrack();

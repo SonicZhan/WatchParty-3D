@@ -1,0 +1,40 @@
+services:
+  watchparty:
+    build: .
+    container_name: watchparty-3d
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ROOM_HOST: ${ROOM_HOST:-0.0.0.0}
+      ROOM_PORT: ${ROOM_PORT:-41732}
+      ROOM_DATA_DIR: /state
+      ROOM_ID: ${ROOM_ID:-12345678}
+      ROOM_PASSWORD: ${ROOM_PASSWORD:-watchparty-demo-pass}
+      ROOM_ADMIN_PASSWORD: ${ROOM_ADMIN_PASSWORD:-watchparty-admin-pass}
+      ROOM_CAPACITY: ${ROOM_CAPACITY:-12}
+      ROOM_PUBLIC_URL: ${ROOM_PUBLIC_URL:-}
+      ROOM_TRUST_PROXY: ${ROOM_TRUST_PROXY:-0}
+      ROOM_SESSION_SECONDS: ${ROOM_SESSION_SECONDS:-43200}
+      ROOM_ICE_SERVERS: ${ROOM_ICE_SERVERS:-[]}
+      ROOM_TURN_URLS: ${ROOM_TURN_URLS:-}
+      ROOM_TURN_SECRET: ${ROOM_TURN_SECRET:-}
+      COMMENTARY_PORT: 41733
+    ports:
+      - "${ROOM_PORT:-41732}:41732"
+    volumes:
+      - ./data:/state
+
+  # 可选：双路解说对齐工作容器（使用 --profile commentary 启动）
+  commentary:
+    profiles:
+      - commentary
+    build:
+      context: ./server
+      dockerfile: Commentary.Dockerfile
+    container_name: watchparty-commentary
+    restart: unless-stopped
+    network_mode: service:watchparty
+    environment:
+      COMMENTARY_PORT: 41733

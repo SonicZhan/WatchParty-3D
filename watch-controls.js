@@ -4,9 +4,9 @@ function createWatchControls(room, officialFrame) {
   const byId = id => document.getElementById(id);
   const dialog = byId('watch-sync-dialog');
   const menu = byId('watch-sync-menu');
-  const names = {zh:'B站赛事主台', en:'PGL 英语赛事台', huya:'虎牙 DANK1NG', bili1883358196:'B站 CS-advent'};
+  const names = {zh:'B站赛事主台', en:'PGL 英语赛事台', huya:'虎牙 DANK1NG', bili1883358196:'B站 CS-advent', custom:'自定义直播源'};
   const playerUrl = new URL(officialFrame.dataset.src, document.baseURI);
-  let channel, dvrState, directAudible = false, muted = true;
+  let channel, customStream = null, customSignature = '', dvrState, directAudible = false, muted = true;
   let matchVolume = window.cinemaSettings?.get().matchVolume ?? 65;
   function send(type, data = {}) {
     officialFrame.contentWindow?.postMessage({type,...data},location.origin);
@@ -20,24 +20,38 @@ function createWatchControls(room, officialFrame) {
   function updateInfo() {
     menu.textContent = dvrState?.roomAligned ? '官播进度已对齐' : '同步观赛';
     if (!channel) return;
-    byId('sync-info').textContent = '房间频道：' + names[channel] +
+    const channelLabel = channel === 'custom' && customStream?.label ? customStream.label : names[channel];
+    byId('sync-info').textContent = '房间频道：' + channelLabel +
       '。管理员切台后，所有观众会自动跟随，画面由各自的浏览器直连。' +
       (dvrState?.roomAligned ? '当前英语官播进度已对齐。' : '');
   }
-  function tune(next) {
-    if (!Object.hasOwn(names,next) || next === channel) return;
+  function tune(next, nextCustom = null) {
+    if (!Object.hasOwn(names,next)) return;
+    const sig = next === 'custom' && nextCustom ? JSON.stringify(nextCustom) : '';
+    if (next === channel && sig === customSignature) return;
     channel = next;
+    customStream = next === 'custom' ? nextCustom : null;
+    customSignature = sig;
     dvrState = null;
     directAudible = false;
     playerUrl.searchParams.set('lang',channel);
     playerUrl.searchParams.set('roomChannel','1');
-    byId('station-name').textContent = names[channel];
+    if (channel === 'custom' && customStream) {
+      playerUrl.searchParams.set('customType', customStream.type);
+      playerUrl.searchParams.set('customUrl', customStream.url);
+      playerUrl.searchParams.set('customLabel', customStream.label || names.custom);
+    } else {
+      playerUrl.searchParams.delete('customType');
+      playerUrl.searchParams.delete('customUrl');
+      playerUrl.searchParams.delete('customLabel');
+    }
+    byId('station-name').textContent = channel === 'custom' && customStream?.label ? customStream.label : names[channel];
     byId('station-info').textContent = '正在连接';
     officialFrame.src = playerUrl.href;
     updateInfo();
   }
-  window.addEventListener('cinema-room-channel', e => tune(e.detail?.channel));
-  if (window.cinemaRoomChannel) tune(window.cinemaRoomChannel);
+  window.addEventListener('cinema-room-channel', e => tune(e.detail?.channel, e.detail?.customStream || null));
+  if (window.cinemaRoomChannel) tune(window.cinemaRoomChannel, window.cinemaCustomStream || null);
   // The standalone preview has no room service. A later welcome still takes precedence.
   setTimeout(() => { if (!channel) tune('zh'); }, 1500);
   window.addEventListener('message',e => {

@@ -32,6 +32,11 @@
           <button id="hud-room-manage" type="button">房间管理</button>
         </div>
       </div>
+      <div id="room-announcement" role="status" aria-live="polite" hidden>
+        <span class="room-announcement-badge">公告</span>
+        <span id="room-announcement-text"></span>
+        <button type="button" id="room-announcement-close" aria-label="关闭公告">×</button>
+      </div>
       <div id="broadcast-layer">
         <iframe
           id="huya-frame"
@@ -145,6 +150,8 @@
         <button id="crouch" type="button" aria-pressed="false"><kbd>Ctrl</kbd><span>蹲下</span></button>
         <button id="jump" type="button"><kbd>空格</kbd><span>跳跃</span></button>
         <button id="talk" data-key="KeyV" type="button"><kbd>V</kbd><span>按住说话</span></button>
+        <button id="touch-use-prop" type="button"><span>使用道具</span></button>
+        <button id="touch-ping" type="button"><span>标点</span></button>
       </div>
       <div id="watch-hover-zone" aria-hidden="true"></div>
       <div id="watch-hover-exit" aria-hidden="true"></div>
@@ -335,10 +342,38 @@
                   <option value="off">只收听</option>
                 </select>
                 <p id="settings-mic-status" role="status"></p>
+                <div id="settings-mic-meter" role="progressbar" aria-label="麦克风输入电平" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <div id="settings-mic-meter-fill"></div>
+                </div>
               </div>
               <div class="settings-group settings-voice-mode">
                 <label class="settings-label" for="settings-noise-suppression">语音降噪</label>
                 <select id="settings-noise-suppression"><option value="on">开启</option><option value="off">关闭</option></select>
+              </div>
+              <div class="settings-group settings-voice-mode">
+                <label class="settings-label" for="settings-spatial-audio">空间音频</label>
+                <select id="settings-spatial-audio">
+                  <option value="on">开启 · 按座位距离</option>
+                  <option value="off">关闭 · 全局清晰（类 KOOK）</option>
+                </select>
+              </div>
+              <div class="settings-group settings-voice-mode">
+                <span class="settings-label">收听静音（Deafen）</span>
+                <button type="button" id="settings-deafen" aria-pressed="false">耳机收听中（点击一键静音）</button>
+              </div>
+              <div class="settings-group settings-audio-devices">
+                <div class="settings-device-head">
+                  <span class="settings-label">音频设备</span>
+                  <button type="button" class="settings-quiet" id="settings-refresh-devices">刷新设备列表</button>
+                </div>
+                <div class="settings-device-row">
+                  <label for="settings-mic-device">麦克风输入</label>
+                  <select id="settings-mic-device"><option value="">系统默认麦克风</option></select>
+                </div>
+                <div class="settings-device-row">
+                  <label for="settings-speaker-device">扬声器输出</label>
+                  <select id="settings-speaker-device"><option value="">系统默认扬声器</option></select>
+                </div>
               </div>
               <div class="settings-group">
                 <h3><span>成员音量</span><img class="settings-print" alt="" src="vendor/ticket/members.png" /></h3>
@@ -430,10 +465,54 @@
             <option value="bili1883358196">B站 CS-advent</option>
             <option value="en">PGL 英语</option>
             <option value="huya">虎牙 DANK1NG</option>
+            <option value="custom">自定义直播源…</option>
           </select>
           <button type="submit" id="room-admin-apply">切换频道</button>
+          <div id="room-admin-custom-fields" hidden>
+            <label for="room-admin-custom-type">直播源格式</label>
+            <select id="room-admin-custom-type">
+              <option value="bili">B站直播间号</option>
+              <option value="hls">HLS (.m3u8)</option>
+              <option value="flv">FLV (.flv)</option>
+              <option value="iframe">HTTPS 网页嵌入 (iframe)</option>
+            </select>
+            <label for="room-admin-custom-url">直播地址或房间号</label>
+            <input type="text" id="room-admin-custom-url" maxlength="2048" placeholder="输入 B 站房号或 https:// 流地址" autocomplete="off" />
+            <label for="room-admin-custom-label">频道名称（可选）</label>
+            <input type="text" id="room-admin-custom-label" maxlength="40" placeholder="例如：好友私人推流" autocomplete="off" />
+          </div>
           <button type="button" id="room-admin-lock" class="settings-quiet">取消本机免密</button>
         </form>
+        <div id="room-admin-tools" hidden>
+          <section class="room-admin-section">
+            <div class="room-admin-section-head">
+              <h3>房内成员管理</h3>
+              <div class="room-admin-head-actions">
+                <button type="button" id="room-admin-mute-all">全员禁麦</button>
+                <button type="button" id="room-admin-refresh">刷新</button>
+              </div>
+            </div>
+            <ul id="room-admin-members"></ul>
+          </section>
+          <form id="room-admin-announce-form">
+            <label for="room-admin-announce-input">全房公告</label>
+            <input type="text" id="room-admin-announce-input" maxlength="120" placeholder="向全房观众展示顶部公告（最多 120 字）" autocomplete="off" />
+            <div class="room-admin-inline-actions">
+              <button type="submit" id="room-admin-announce-send">发布公告</button>
+              <button type="button" id="room-admin-announce-clear">清除</button>
+            </div>
+          </form>
+          <form id="room-admin-capacity-form">
+            <label for="room-admin-capacity-input">房间人数上限（1–50）</label>
+            <input type="number" id="room-admin-capacity-input" min="1" max="50" step="1" value="12" />
+            <button type="submit" id="room-admin-capacity-apply">保存人数</button>
+          </form>
+          <form id="room-admin-room-password-form">
+            <label for="room-admin-new-password">修改房间密码（8 位以上）</label>
+            <input type="password" id="room-admin-new-password" minlength="8" maxlength="128" placeholder="输入新房间密码" autocomplete="new-password" />
+            <button type="submit" id="room-admin-password-apply">更新密码</button>
+          </form>
+        </div>
         <p id="room-admin-status" role="status"></p>
       </dialog>
     </main>

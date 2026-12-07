@@ -312,3 +312,65 @@ test('private pairs subscribe to PCM without constructing RTC in either join ord
     }
   }
 });
+
+test('KOOK-mode spatial toggle, deafen mute, and microphone deviceId constraint', async () => {
+  const seenConstraints = [];
+  let state;
+  const rig = harness({onStatus: next => { state = next; }}, {
+    getUserMedia: async constraints => {
+      seenConstraints.push(constraints);
+      const track = {readyState: 'live', enabled: true, addEventListener() {}, stop() { this.readyState = 'ended'; }};
+      return {getTracks: () => [track], getAudioTracks: () => [track]};
+    },
+  });
+  const {voice, connections, advance} = rig;
+  const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  try {
+    voice.setIdentity('self');
+    voice.setPeers([id]);
+    await voice.resumeAudio();
+    rig.rtc.ontrack({track: {kind: 'audio', addEventListener() {}}});
+    const rtcSource = connections.find(([source]) => source.rtc)[0];
+    const [direct] = rtcSource.outputs;
+    const [tone] = direct.outputs;
+    const [distance] = tone.outputs;
+    const [userGain] = distance.outputs;
+    const [pan] = userGain.outputs;
+
+    // Spatial enabled respects distance attenuation & occlusion
+    rig.setOcclusion(0.6);
+    voice.updateSpatial(at(0), new Map([[id, at(8)]]));
+    const spatialGain = distance.gain.value;
+    assert.ok(spatialGain > 0 && spatialGain < 0.8);
+    assert.ok(tone.frequency.value < 11000);
+
+    // Disable spatial audio (KOOK clear mode): uniform gain=1, pan=0, tone=11000
+    advance();
+    voice.setSpatialEnabled(false);
+    assert.equal(state.spatialEnabled, false);
+    assert.equal(distance.gain.value, 1);
+    assert.equal(pan.pan.value, 0);
+    assert.equal(tone.frequency.value, 11000);
+
+    // Deafen mutes output completely and disables mark sound playback
+    advance();
+    voice.setDeafened(true);
+    assert.equal(state.deafened, true);
+    assert.equal(distance.gain.value, 0);
+    assert.equal(distance.gain.automation, 'exact');
+    assert.equal(await voice.playMark(at(1), at(0), id), false);
+
+    // Un-deafen restores clear KOOK audio
+    advance();
+    voice.setDeafened(false);
+    assert.equal(state.deafened, false);
+    assert.equal(distance.gain.value, 1);
+
+    // Input device selection flows to getUserMedia constraints
+    voice.setInputDevice('mic-usb-1');
+    assert.equal(await voice.setMode('open'), true);
+    assert.equal(seenConstraints[0].audio.deviceId?.ideal, 'mic-usb-1');
+  } finally {
+    voice.close();
+  }
+});

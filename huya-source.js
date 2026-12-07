@@ -20,7 +20,7 @@
   fit();
   addEventListener('resize',fit);
 
-  let provider, youtube, ready = false, bili, huya, startup, activeVideoId, peerId;
+  let provider, youtube, ready = false, bili, huya, customCtrl, startup, activeVideoId, peerId;
   const lookup = new AbortController();
   const decoderRetries = [];
   let wantsSound = !embedded && Boolean(token);
@@ -44,27 +44,26 @@
       youtube.setVolume(matchVolume);
       if (wantsSound && matchVolume>0) youtube.unMute();
       else youtube.mute();
-    } else (huya || bili)?.applyVolume();
+    } else (huya || bili || customCtrl)?.applyVolume();
   }
   function applySound() {
     applyVolume();
     if (provider==='pgl' && ready) {
       if (youtube.getPlayerState()!==1) youtube.playVideo();
       else if(wantsSound && !youtube.isMuted())confirmSound();
-    } else if (wantsSound) (huya || bili)?.activate();
+    } else if (wantsSound) (huya || bili || customCtrl)?.activate();
   }
   function activate() {
     wantsSound = true;
     applySound();
   }
-  function openBiliRoom() {
+  function openBiliRoom(roomCid = '1883358196', title = 'B站 CS-advent') {
     const origin = 'https://www.bilibili.com';
-    const title = 'B站 CS-advent';
     const frame = document.createElement('iframe');
     frame.title = title;
     frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
     frame.referrerPolicy = 'strict-origin-when-cross-origin';
-    const params = new URLSearchParams({cid:'1883358196',danmaku:'1',enableCtrlUI:'0',
+    const params = new URLSearchParams({cid:String(roomCid),danmaku:'1',enableCtrlUI:'0',
       sendpanel:'0',send:'0',entrance:'0',recommend:'0',enableAutoPlayTips:'0',mute:'1'});
     frame.src = origin + '/blackboard/live/live-activity-player.html?' + params;
     function command(type, value) {
@@ -103,6 +102,90 @@
       applyVolume:syncVolume,
       activate(){ command('play',true); syncVolume(); },
       close(){ window.removeEventListener('message',message); frame.remove(); }
+    };
+  }
+  function openCustomStream({type, url, label}) {
+    const title = label || '自定义直播源';
+    if (type === 'bili' && /^[0-9]{1,12}$/.test(url || '')) {
+      return openBiliRoom(url, title);
+    }
+    if (type === 'iframe') {
+      let parsed;
+      try { parsed = new URL(url); } catch {}
+      if (!parsed || (parsed.protocol !== 'https:' && parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost')) {
+        status.textContent = '自定义直播链接无效';
+        announce(title, '链接无效');
+        return null;
+      }
+      const frame = document.createElement('iframe');
+      frame.title = title;
+      frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+      frame.referrerPolicy = 'strict-origin-when-cross-origin';
+      frame.src = parsed.href;
+      frame.addEventListener('load', () => {
+        status.textContent = '';
+        announce(title, '网页嵌入播放');
+      });
+      status.textContent = '正在加载 ' + title + '…';
+      announce(title, '正在连接');
+      stage.append(frame);
+      return {
+        applyVolume() {},
+        activate() {},
+        close() { frame.remove(); }
+      };
+    }
+    const video = document.createElement('video');
+    video.autoplay = true;
+    video.playsInline = true;
+    video.controls = false;
+    video.muted = !wantsSound || matchVolume <= 0;
+    video.volume = matchVolume / 100;
+    let hls = null, flv = null;
+    const syncVolume = () => {
+      const vol = wantsSound ? matchVolume / 100 : 0;
+      video.volume = vol;
+      video.muted = !wantsSound || vol <= 0;
+      if (!video.paused && wantsSound && vol > 0) confirmSound();
+    };
+    const onPlay = () => {
+      status.textContent = '';
+      announce(title, type === 'flv' ? 'FLV 自定义流' : 'HLS 自定义流');
+      if (wantsSound && matchVolume > 0 && !video.muted) confirmSound();
+    };
+    video.addEventListener('playing', onPlay);
+    video.addEventListener('error', () => {
+      status.textContent = title + ' 暂时无法播放';
+      announce(title, '连接失败');
+    });
+    status.textContent = '正在连接 ' + title + '…';
+    announce(title, '正在连接');
+    stage.append(video);
+    if (type === 'flv' && window.flvjs?.isSupported()) {
+      flv = window.flvjs.createPlayer({type:'flv', isLive:true, url, cors:true, withCredentials:false});
+      flv.on(window.flvjs.Events.ERROR, () => { status.textContent = title + ' 播放出错'; });
+      flv.attachMediaElement(video);
+      flv.load();
+      video.play().catch(() => { status.textContent = '点击影厅开始播放'; });
+    } else if (type === 'hls' && window.Hls?.isSupported()) {
+      hls = new window.Hls({lowLatencyMode:true, backBufferLength:30});
+      hls.on(window.Hls.Events.ERROR, (_e, data) => {
+        if (data?.fatal) status.textContent = title + ' 播放出错';
+      });
+      hls.loadSource(url);
+      hls.attachMedia(video);
+      video.play().catch(() => { status.textContent = '点击影厅开始播放'; });
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = url;
+      video.play().catch(() => { status.textContent = '点击影厅开始播放'; });
+    } else {
+      status.textContent = '当前浏览器不支持该自定义流格式';
+      announce(title, '格式不支持');
+    }
+    return {
+      applyVolume: syncVolume,
+      activate() { syncVolume(); video.play().catch(() => {}); },
+      close() { hls?.destroy(); flv?.destroy(); video.remove(); }
     };
   }
   function chooseChinese(reason='language') {
@@ -262,8 +345,9 @@
     if(parent.navigator.userActivation?.hasBeenActive)wantsSound=true;
     parent.postMessage({type:'cinema-ready'},location.origin);
   }
-  window.addEventListener('pagehide',()=>{bili?.close();huya?.close();},{once:true});
-  const channel=new URLSearchParams(location.search).get('lang');
+  window.addEventListener('pagehide',()=>{bili?.close();huya?.close();customCtrl?.close();},{once:true});
+  const qs=new URLSearchParams(location.search);
+  const channel=qs.get('lang');
   if (channel==='en') connectPgl();
   else if (channel==='bili1883358196') {
     provider=channel;
@@ -272,5 +356,12 @@
   else if (channel==='huya') {
     provider='huya';
     huya=window.createHuyaProgramme({stage,status,announce,confirmSound,volume:()=>wantsSound ? matchVolume/100 : 0});
+  } else if (channel==='custom') {
+    provider='custom';
+    customCtrl=openCustomStream({
+      type:qs.get('customType') || '',
+      url:qs.get('customUrl') || '',
+      label:qs.get('customLabel') || '自定义直播源'
+    });
   } else chooseChinese();
 })();

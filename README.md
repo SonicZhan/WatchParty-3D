@@ -21,6 +21,16 @@
 
 Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with **zero frontend build step**. Self-host a private room, take seats together in a dark velvet auditorium, talk over built-in WebRTC/Web Audio voice chat, ping key moments directly on the live screen, send room danmaku, and cheer with interactive 3D props.
 
+## 实景预览 / Screenshots
+
+| 暗光巨幕与应援灯牌 / Velvet Auditorium & Lightboard | 手电筒与座椅细节 / Flashlight & Seating |
+|---|---|
+| ![暗光巨幕与应援灯牌](docs/screenshots/cinema-lightboard.png) | ![手电筒与座椅细节](docs/screenshots/cinema-flashlight.png) |
+
+| 物品栏与战队队服 / Inventory & Major Jerseys | GitHub 暗色登录弹窗 / Auth Dialog |
+|---|---|
+| ![物品栏与战队队服](docs/screenshots/cinema-inventory-jersey.png) | ![登录弹窗](docs/screenshots/cinema-login.png) |
+
 ## 特色功能 / Core Features
 
 ### 重点互动体验 / Highlighted Social Features
@@ -28,7 +38,7 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with **zero fron
 - **中键同屏标点（实时重点提示） / Middle-Click Screen & Surface Pinging**
   - 在影厅视角或**放大观赛模式（`G`）**下，直接按下**鼠标中键**（支持在设置中自定义按键），即可在直播银幕或影厅任意表面投射全房实时同步的定位标记，方便在残局、团战、战术走位或精彩操作时快速与朋友指出画面重点。
 - **内置实时语音沟通（类 KOOK 语音频道体验） / Built-In Voice Chat (KOOK-Style Experience)**
-  - 无需额外开启第三方语音软件，进房即可开麦畅聊；提供**自由麦 / 按键说话（PTT）**一键切换、**RNNoise 神经网络实时降噪**、**按成员独立调节音量（0%–200%）**，并结合 WebRTC 点对点与服务端中继双路径保障连通性，同时支持基于座位距离与朝向的 Web Audio 空间音频，还原类似 KOOK 等语音开黑工具的流畅交流体验。
+  - 无需额外开启第三方语音软件，进房即可开麦畅聊；提供**自由麦 / 按键说话（PTT）**一键切换、**RNNoise 神经网络实时降噪**、**按成员独立调节音量（0%–200%）**、**空间音频 / 全局清晰（类 KOOK）开关**、**一键收听静音（Deafen）**、**输入/输出音频设备切换**及设置内**实时麦克风电平试音条**，并结合 WebRTC 点对点与服务端中继双路径保障连通性，还原类似 KOOK 等语音开黑工具的流畅交流体验。
 - **房间留言板与同屏弹幕 / Room Message Board & Live Screen Danmaku**
   - 按 `Enter` 键呼出房间留言板，输入内容并回车即可发送全房成员可见的聊天消息（保留房内近期记录，收到新消息时聊天栏会自动半透明浮现 30 秒且不抢占操控焦点）；与此同时，该消息会以**带发言者头像与昵称的专属弹幕**形式直接划过直播画面，与直播平台原生弹幕清晰区分。
 
@@ -36,7 +46,8 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with **zero fron
 
 - **156 席暗光红丝绒巨幕影厅 / 156-Seat Velvet Auditorium**：浅弧 16:9 巨幕、三区动态银幕溢光、舞台地板实时银幕反射着色器、放映机体积光束、空气灰尘粒子与零依赖 WebGL2 MSAA + Bloom 后处理。
 - **持票选座与多人同步 / Ticketed Seating & Multiplayer Sync**：房内随机出票与抢座裁定、座位图（`B`）、角色移动/跳跃/蹲姿/欢呼/口型动作及穿戴装备全房同步。
-- **多路直播与独立管理 / Live Streams & Room Control**：支持多直播源切换、管理员密码切台与放大观赛模式（`G`），所有代码开源透明，支持按需私有化部署与二次开发。
+- **多路直播与独立房管 / Live Streams & Room Admin Controls**：内置多直播频道并支持**自定义直播源**（B 站直播间、HLS `.m3u8`、FLV 或 HTTPS `iframe` 嵌入），房主可通过密码解锁后台，在线**切台、踢出/全房禁麦成员、发布顶部公告、调整房间人数上限（1–50 人，需注意多人语音带宽）与修改房间密码**，同时支持放大观赛模式（`G`）。所有代码开源透明，支持按需私有化部署与二次开发。
+- **手机 / 触屏端适配与持续集成 / Touch Controls & CI**：在触屏设备上自动显示**使用道具**与**标点**虚拟按键，与桌面端键鼠操控保持一致；GitHub Actions 持续集成（`.github/workflows/ci.yml`）会在每次推送时自动执行语法检查与 21 组核心单元/服务端回归测试。
 - **趣味观赛道具 / Interactive Spectator Props**：
   - **应援灯牌 & 自定义画板**：举牌时本地动态点光源实时照亮本人与邻座；
   - **手电筒（左键开关）**：真实 `SpotLight` + 体积光锥，全房可见光束与照亮区域；
@@ -59,6 +70,22 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with **zero fron
 | `鼠标左键 / LMB` | 使用手持道具（手电筒开关、第一人称望远镜变焦、举牌/看票） |
 
 ## 快速启动 / Quick Start
+
+### 方式一：Docker 一键部署（推荐 / Docker Compose）
+
+适合任何具备 Docker 环境的服务器或本机，无需手动配置 Node.js：
+
+```bash
+# 1. 复制并修改房间密码、管理员口令等环境变量
+cp .env.example .env
+
+# 2. 构建并后台启动（数据持久化在 ./data）
+docker compose up -d --build
+```
+
+启动后访问 `http://127.0.0.1:41732/r/<你的ROOM_ID>/`（生产公网请在 Nginx / Caddy 等反向代理层配置 HTTPS，语音麦克风权限要求 HTTPS 或 `localhost`）。如需启用双路解说对齐工作服务，可追加 `--profile commentary`。
+
+### 方式二：Node.js 直接运行（无构建步骤）
 
 环境要求：**Node.js >= 22**。
 
@@ -122,3 +149,9 @@ node --test server/huya-live.test.mjs server/room.test.mjs server/room-admin.tes
    - 所有战队徽标与纪念贴纸的商标及著作权归各自电竞俱乐部与权利人（含 Valve 等）所有（来源清单见 `assets/tickets/README.md`），本项目未声称获得任何授权。如权利人要求移除，将第一时间删除。
 3. **直播源与弹幕接口适配（`server/huya-*`、`server/bili-*`、`server/douyu-*`、`server/pgl-*`）**
    - 仅用于个人技术研究与学习交流，与虎牙、Bilibili、斗鱼、YouTube/PGL 等平台无任何官方合作、隶属或背书关系。请遵守各平台服务条款与当地法律法规。
+
+---
+
+## 开源协议 / License
+
+本项目原创代码基于 [MIT License](LICENSE) 开源；引用的第三方开源库与开放许可素材遵循其各自协议，非开源商业游戏资产与战队商标权归各自权利人所有（详见上文声明）。

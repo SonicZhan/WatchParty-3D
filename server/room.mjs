@@ -42,7 +42,11 @@ const resolveHuyaProgramme = createHuyaProgrammeResolver(fetch, Date.now, {
   readManualSource: () => readFile(path.join(dataDir, 'huya-live-url'), 'utf8'),
 });
 const configFile = path.join(dataDir, 'room.json');
-const capacity = 12;
+const envCapacity = process.env.ROOM_CAPACITY === undefined ? 12 : Number(process.env.ROOM_CAPACITY);
+if (!Number.isInteger(envCapacity) || envCapacity < 1 || envCapacity > 50) throw Error('Invalid ROOM_CAPACITY');
+let capacity = envCapacity;
+const host = process.env.ROOM_HOST || '127.0.0.1';
+if (!isIP(host) && host !== 'localhost') throw Error('Invalid ROOM_HOST');
 const port = Number(process.env.ROOM_PORT || 41732);
 const publicOrigin = process.env.ROOM_PUBLIC_URL ? new URL(process.env.ROOM_PUBLIC_URL).origin : null;
 if (publicOrigin && !publicOrigin.startsWith('https://')) throw Error('ROOM_PUBLIC_URL requires HTTPS');
@@ -137,8 +141,20 @@ function hostOK(req) {
 }
 const rememberName='cinema_remember_'+config.id;
 const rememberSeconds=180*86400;
-const rememberKey=createHmac('sha256',Buffer.from(config.hash,'hex')).update('cinema/remember/v1/'+config.id).digest();
+let rememberKey=createHmac('sha256',Buffer.from(config.hash,'hex')).update('cinema/remember/v1/'+config.id).digest();
 const signRemember=payload=>createHmac('sha256',rememberKey).update(payload).digest();
+async function updateRoomPassword(newPassword) {
+  const salt=randomBytes(16).toString('hex');
+  const hash=(await derive(newPassword,salt,32)).toString('hex');
+  const next={version:config.version||1,id:config.id,salt,hash};
+  const temp=configFile+'.'+randomUUID()+'.tmp';
+  await writeFile(temp,JSON.stringify(next),{flag:'wx',mode:0o600});
+  await rename(temp,configFile);
+  config.salt=salt;
+  config.hash=hash;
+  delete config.ownerPassword;
+  rememberKey=createHmac('sha256',Buffer.from(hash,'hex')).update('cinema/remember/v1/'+config.id).digest();
+}
 function issueRemember(name,now) {
   const payload=Buffer.from(JSON.stringify([name,now+rememberSeconds*1000,randomUUID()])).toString('base64url');
   return payload+'.'+signRemember(payload).toString('base64url');
@@ -191,7 +207,61 @@ async function body(req) {
   }
   return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
-const admin=await createRoomAdmin({dataDir,roomId:config.id,publicOrigin,session,originOK,body,reply,broadcast});
+let announcement=null;
+function listAdminMembers() {
+  return [...members.values()].map(m=>({
+    id:m.id,name:m.name,seat:m.seat,team:m.team,micOpen:m.micOpen,muted:Boolean(m.adminMuted)
+  }));
+}
+function kickMember(memberId,actorUser) {
+  const target=members.get(memberId);
+  if(!target)return {ok:false,status:404,error:'member_not_found'};
+  if(target.user===actorUser)return {ok:false,status:400,error:'cannot_kick_self'};
+  const targetGroup=target.user.group;
+  for(const [key,s] of sessions) if(s.group===targetGroup) sessions.delete(key);
+  send(target,{type:'kicked',reason:'已被房主移出房间'});
+  target.ws.close(4002,'Kicked by host');
+  detach(target);
+  return {ok:true};
+}
+function muteMember(memberId,muted,actorUser) {
+  const target=members.get(memberId);
+  if(!target)return {ok:false,status:404,error:'member_not_found'};
+  if(target.user===actorUser && muted)return {ok:false,status:400,error:'cannot_mute_self'};
+  const nextMuted=Boolean(muted);
+  target.adminMuted=nextMuted;
+  send(target,{type:'admin-mute',muted:nextMuted});
+  if(nextMuted) {
+    target.micOpen=false;
+    broadcast({type:'voice-presence',id:target.id,open:false});
+  }
+  return {ok:true};
+}
+function muteAll(muted,actorUser) {
+  const nextMuted=Boolean(muted);
+  for(const m of members.values()) {
+    if(m.user===actorUser) continue;
+    m.adminMuted=nextMuted;
+    send(m,{type:'admin-mute',muted:nextMuted});
+    if(nextMuted) {
+      m.micOpen=false;
+      broadcast({type:'voice-presence',id:m.id,open:false});
+    }
+  }
+}
+function setAnnouncement(text,from) {
+  announcement=text ? {text,from,time:Date.now()} : null;
+  broadcast({type:'announcement',announcement});
+  return announcement;
+}
+const admin=await createRoomAdmin({
+  dataDir,roomId:config.id,publicOrigin,session,originOK,body,reply,broadcast,
+  listMembers:listAdminMembers,kickMember,muteMember,muteAll,
+  getAnnouncement:()=>announcement,setAnnouncement,
+  getCapacity:()=>capacity,
+  setCapacity(next){capacity=next;},
+  updateRoomPassword
+});
 const watch=createWatchRelay({members,broadcast,reply,body,session,originOK,channelManaged:admin.managed});
 const programmeClock=createProgrammeClockRoute({members,session,body,reply,originOK});
 const huyaDanmu=createHuyaDanmu();
@@ -254,7 +324,7 @@ const server = http.createServer(async(req,res)=>{
     if(route.startsWith('/api/watch/'))return await watch.route(req,res,url);
     if(route.startsWith('/api/admin/'))return await admin.route(req,res,route);
     if(req.method==='GET' && route==='/api/room') return reply(res,200,{roomId:config.id,capacity,count:members.size,channel:admin.channel,
-      authenticated:!!session(req),rememberedName:remembered(req),publicUrl:publicOrigin?publicOrigin+roomPath:null});
+      customStream:admin.customStream,authenticated:!!session(req),rememberedName:remembered(req),publicUrl:publicOrigin?publicOrigin+roomPath:null});
     if(req.method==='POST' && route==='/api/forget-login') {
       if(!originOK(req,true)) return reply(res,403,{error:'invalid_origin'});
       res.setHeader('Set-Cookie',cookie(req,'',0,true));
@@ -438,6 +508,7 @@ function take(bucket,rate,capacity,now) {
   bucket.tokens--;return true;
 }
 function relayAudio(p,frame) {
+  if(p.adminMuted) return;
   if(frame.length!==headerBytes+pcmBytes) return p.ws.close(1003,'Invalid PCM frame');
   const now=performance.now();
   // At most 11 mono feeds of 25 packets/s, with a little room for scheduling jitter.
@@ -528,13 +599,13 @@ wss.on('connection',(ws,user,show)=>{
   const ticket={id:randomUUID(),roomId:config.id,username:user.name,team:user.team,seat:seat.label,
     date:ticketDate.format(now),issuedAt:now.toISOString(),showName:show.showName,showNumber:show.showNumber};
   const p={id:randomUUID(),name:user.name,user,ws,team:user.team,avatarColor:user.avatarColor,gear:user.gear,ticket,seat:canSit?seat.label:null,
-    state,micOpen:null,alive:true,propDesign:{team:user.team,art:''},designBudget:newBucket(4),
+    state,micOpen:null,adminMuted:false,alive:true,propDesign:{team:user.team,art:''},designBudget:newBucket(4),
     pcmTargets:new Map(),pcmBudget:newBucket(64),markBudget:newBucket(markBurst),chatBudget:newBucket(4)};
   if(canSit) occupied.set(p.seat,p.id);
   members.set(p.id,p);
   const expiry=setTimeout(()=>endSession(p),Math.max(0,user.until-Date.now()));
   expiry.unref();
-  send(p,{type:'welcome',selfId:p.id,roomId:config.id,channel:admin.channel,ticket,peers:[...members.values()].map(brief),
+  send(p,{type:'welcome',selfId:p.id,roomId:config.id,channel:admin.channel,customStream:admin.customStream,announcement,ticket,peers:[...members.values()].map(brief),
     iceServers:iceFor(p.id),marks:markSnapshot(performance.now()),chat:chatHistory});
   broadcast({type:'peer-join',peer:brief(p)},p);
   ws.on('error',()=>ws.terminate());
@@ -584,7 +655,9 @@ wss.on('connection',(ws,user,show)=>{
       p.propDesign={team,art};
       broadcast({type:'prop-design',id:p.id,design:p.propDesign},p);
     }else if(m.type==='voice-presence'){
-      if(typeof m.open!=='boolean' || p.micOpen===m.open)return;
+      if(typeof m.open!=='boolean')return;
+      if(p.adminMuted && m.open)return;
+      if(p.micOpen===m.open)return;
       p.micOpen=m.open;
       broadcast({type:'voice-presence',id:p.id,open:m.open},p);
     }else if(m.type==='state'){
@@ -633,6 +706,6 @@ const maintenance=setInterval(()=>{
 },20000);
 maintenance.unref();
 server.on('error',e=>{console.error('Room service:',e.message);process.exit(1);});
-server.listen(port,'127.0.0.1',()=>console.log('Cinema room '+config.id+' listening on http://127.0.0.1:'+port+roomPath));
+server.listen(port,host,()=>console.log('Cinema room '+config.id+' listening on http://'+host+':'+port+roomPath));
 function stop(){clearInterval(maintenance);huyaDanmu.close();biliDanmu.close();programmeClock.close();watch.close();for(const p of members.values())p.ws.terminate();server.close();server.closeAllConnections();}
 process.once('SIGINT',stop);process.once('SIGTERM',stop);

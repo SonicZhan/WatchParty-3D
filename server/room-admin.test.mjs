@@ -94,3 +94,132 @@ test('admin changes reach every session and persist over reconnects, write failu
   assert.equal((await post('admin/channel',{channel:stored},relogAdmin+'; '+adminPersistCookie)).status,200);
   const fresh=await login('fresh');assert.equal(await connect(fresh).welcome,stored);
 });
+
+test('admin custom stream, member moderation, announcement, capacity, and password update',{timeout:16000},async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'guansai-admin-mod-'));
+  const probe=net.createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');
+  const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
+  const origin='http://127.0.0.1:'+port, roomId='98765439', pw='room-mod-test', adminPw='mod-admin-secret';
+  let child;const sockets=[];
+  async function start() {
+    const env={...process.env,ROOM_PORT:String(port),ROOM_DATA_DIR:dir,ROOM_PUBLIC_URL:'',ROOM_ID:roomId,ROOM_PASSWORD:pw,ROOM_ADMIN_PASSWORD:adminPw,ROOM_CAPACITY:'16'};
+    child=spawn(process.execPath,[fileURLToPath(new URL('./room.mjs',import.meta.url))],{env,windowsHide:true});
+    await Promise.race([once(child.stdout,'data'),once(child,'exit').then(()=>{throw Error('room failed to start');})]);
+  }
+  async function stop(){if(child?.exitCode===null&&child.signalCode===null){const end=once(child,'exit');child.kill();await end;}}
+  t.after(async()=>{for(const ws of sockets)ws.terminate();await stop();await rm(dir,{recursive:true,force:true});});
+  const post=(route,data,cookie='')=>fetch(origin+'/api/'+route,{method:'POST',headers:{
+    'content-type':'application/json',cookie,origin},body:JSON.stringify(data)});
+  async function login(name, password=pw, viewerId='22222222-2222-4222-8222-222222222222') {
+    const res=await post('login',{name,password,roomId,viewerId});
+    return {status:res.status,cookie:res.headers.getSetCookie()[0]?.split(';')[0] || ''};
+  }
+  function connect(cookie) {
+    const ws=new WebSocket(origin.replace('http','ws')+'/ws',{headers:{cookie,origin}});
+    sockets.push(ws);
+    const messages=[];
+    const listeners=[];
+    ws.on('message',(raw,isBinary)=>{
+      const parsed=isBinary ? {binary:true,data:Buffer.from(raw)} : JSON.parse(raw);
+      messages.push(parsed);
+      for(const fn of listeners.splice(0)) fn(parsed);
+    });
+    const nextMsg=(pred,ms=4000)=>new Promise((resolve,reject)=>{
+      const idx=messages.findIndex(pred);
+      if(idx!==-1) return resolve(messages[idx]);
+      const timer=setTimeout(()=>reject(Error('Timed out waiting for WS message')),ms);
+      const wait=()=>{
+        listeners.push(msg=>{
+          if(pred(msg)){clearTimeout(timer);resolve(msg);}
+          else wait();
+        });
+      };
+      wait();
+    });
+    return {ws,messages,nextMsg};
+  }
+
+  await start();
+  const roomInit=await (await fetch(origin+'/api/room')).json();
+  assert.equal(roomInit.capacity,16);
+
+  const aRes=await login('host',''+pw,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+  const vRes=await login('guest',''+pw,'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+  assert.equal(aRes.status,200);assert.equal(vRes.status,200);
+  const adminCookie=aRes.cookie, guestCookie=vRes.cookie;
+
+  assert.equal((await post('admin/unlock',{password:adminPw},adminCookie)).status,200);
+  const hostWs=connect(adminCookie);
+  const guestWs=connect(guestCookie);
+  const [hostWelcome,guestWelcome]=await Promise.all([
+    hostWs.nextMsg(m=>m.type==='welcome'),
+    guestWs.nextMsg(m=>m.type==='welcome')
+  ]);
+  const hostId=hostWelcome.selfId, guestId=guestWelcome.selfId;
+
+  // Custom stream validation + HLS/Bili switch + restart persistence
+  assert.equal((await post('admin/channel',{channel:'custom',customStream:{type:'hls',url:'ftp://invalid.example/live.m3u8'}},adminCookie)).status,400);
+  const customRes=await post('admin/channel',{channel:'custom',customStream:{type:'hls',url:'https://cdn.example.com/live/main.m3u8',label:'好友流'}},adminCookie);
+  assert.equal(customRes.status,200);
+  const customBody=await customRes.json();
+  assert.equal(customBody.channel,'custom');
+  assert.equal(customBody.customStream.url,'https://cdn.example.com/live/main.m3u8');
+  const chEvent=await guestWs.nextMsg(m=>m.type==='channel' && m.channel==='custom');
+  assert.equal(chEvent.customStream.label,'好友流');
+
+  const biliRes=await post('admin/channel',{channel:'custom',customStream:{type:'bili',url:'https://live.bilibili.com/21622811?live_from=82002',label:'B站自选'}},adminCookie);
+  assert.equal(biliRes.status,200);
+  assert.equal((await biliRes.json()).customStream.url,'21622811');
+
+  // Announcement broadcast & late-joiner welcome snapshot
+  assert.equal((await post('admin/announce',{text:'今晚 8 点准时发车'},adminCookie)).status,200);
+  const ann=await guestWs.nextMsg(m=>m.type==='announcement' && m.announcement?.text==='今晚 8 点准时发车');
+  assert.equal(ann.announcement.from,'host');
+
+  // Mute + PCM relay blocking
+  hostWs.ws.send(JSON.stringify({type:'voice-fallback',to:guestId,enabled:true}));
+  await guestWs.nextMsg(m=>m.type==='voice-fallback' && m.from===hostId && m.enabled===true);
+  const pcmPacket=Buffer.alloc(36+1280);
+  pcmPacket.write(hostId.padEnd(36,' ').slice(0,36),0,36,'ascii');
+  guestWs.ws.send(pcmPacket);
+  const relayed=await hostWs.nextMsg(m=>m.binary);
+  assert.equal(relayed.data.length,36+1280);
+
+  assert.equal((await post('admin/mute',{memberId:guestId,muted:true},adminCookie)).status,200);
+  await guestWs.nextMsg(m=>m.type==='admin-mute' && m.muted===true);
+  const binaryBefore=hostWs.messages.filter(m=>m.binary).length;
+  guestWs.ws.send(pcmPacket);
+  await new Promise(r=>setTimeout(r,120));
+  assert.equal(hostWs.messages.filter(m=>m.binary).length,binaryBefore);
+
+  assert.equal((await post('admin/mute',{all:true,muted:false},adminCookie)).status,200);
+  await guestWs.nextMsg(m=>m.type==='admin-mute' && m.muted===false);
+
+  // Kick self rejected, kick guest closes with 4002 + revokes session
+  assert.equal((await post('admin/kick',{memberId:hostId},adminCookie)).status,400);
+  const kickedClose=once(guestWs.ws,'close');
+  assert.equal((await post('admin/kick',{memberId:guestId},adminCookie)).status,200);
+  const [closeCode]=await kickedClose;
+  assert.equal(closeCode,4002);
+  assert.equal((await fetch(origin+'/api/admin/status',{headers:{cookie:guestCookie}})).status,401);
+
+  // Capacity update
+  assert.equal((await post('admin/capacity',{capacity:0},adminCookie)).status,400);
+  assert.equal((await post('admin/capacity',{capacity:51},adminCookie)).status,400);
+  assert.equal((await post('admin/capacity',{capacity:32},adminCookie)).status,200);
+  assert.equal((await (await fetch(origin+'/api/room')).json()).capacity,32);
+
+  // Clear announcement & check password rotation
+  assert.equal((await post('admin/announce',{text:''},adminCookie)).status,200);
+  assert.equal((await post('admin/password',{password:'short'},adminCookie)).status,400);
+  assert.equal((await post('admin/password',{password:'new-room-pass-2026'},adminCookie)).status,200);
+  assert.equal((await login('after-old',pw)).status,401);
+  assert.equal((await login('after-new','new-room-pass-2026')).status,200);
+
+  // Restart preserves custom bili stream & new password
+  await stop();await start();
+  const afterRestart=await (await fetch(origin+'/api/room')).json();
+  assert.equal(afterRestart.channel,'custom');
+  assert.equal(afterRestart.customStream.url,'21622811');
+  assert.equal((await login('after-restart','new-room-pass-2026')).status,200);
+});

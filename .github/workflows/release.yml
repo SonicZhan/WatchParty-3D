@@ -129,6 +129,38 @@ jobs:
         with:
           name: bundle-linux-x64
           path: artifacts/bundle-linux-x64
+      - name: Extract changelog section for tag
+        run: |
+          TAG="${{ github.ref_name }}"
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.TAG;
+            let body = "";
+            try {
+              const md = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n");
+              const sec = md.split(/\n(?=## \[)/).find(s => s.startsWith(`## [${tag}]`));
+              if (sec) body = sec.replace(/^## \[[^\n]*\n+/, "").trim();
+            } catch {}
+            const footer = [
+              "",
+              "---",
+              "",
+              "### 三种零门槛一键部署方式 / Quick Start",
+              "",
+              `1. **Windows 绿色一键免安装版**：下载 \`WatchParty-3D-${tag}-win-x64.zip\` 解压，双击 **\`启动观赛影厅.bat\`**（输入 \`1\` 自动配置免费 HTTPS 穿透）。`,
+              "2. **Linux 云服务器一行命令部署（支持免费 Caddy HTTPS）**：",
+              "   ```bash",
+              "   curl -fsSL https://raw.githubusercontent.com/SonicZhan/WatchParty-3D/main/install.sh | bash",
+              "   ```",
+              `3. **预构建 Docker 镜像 (\`linux/amd64\`, \`linux/arm64\`)**：\`docker pull ghcr.io/soniczhan/watchparty-3d:${tag}\``,
+              "",
+              "完整历史版本说明见 [CHANGELOG.md](https://github.com/SonicZhan/WatchParty-3D/blob/main/CHANGELOG.md)。",
+            ].join("\n");
+            const content = `## WatchParty-3D ${tag}\n\n${body || "详见代码提交记录。"}${footer}\n`;
+            fs.writeFileSync("release-notes.md", content, "utf8");
+          '
+        env:
+          TAG: ${{ github.ref_name }}
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -137,15 +169,4 @@ jobs:
             artifacts/bundle-linux-x64/*.tar.gz
             install.sh
             docker-compose.yml
-          body: |
-            ## WatchParty-3D ${{ github.ref_name }}
-
-            ### 三种零门槛一键部署方式 / Quick Start
-
-            1. **Windows 绿色一键免安装版**：下载 `WatchParty-3D-${{ github.ref_name }}-win-x64.zip` 解压，双击 **`启动观赛影厅.bat`**，自动打开网页开房向导 (`/setup`)。
-            2. **Linux 云服务器一行命令部署（支持免费 Caddy HTTPS）**：
-               ```bash
-               curl -fsSL https://raw.githubusercontent.com/SonicZhan/WatchParty-3D/main/install.sh | bash
-               ```
-            3. **预构建 Docker 镜像 (`linux/amd64`, `linux/arm64`)**：
-               `docker pull ghcr.io/soniczhan/watchparty-3d:${{ github.ref_name }}`
+          body_path: release-notes.md

@@ -1,6 +1,8 @@
 # WatchParty-3D
 
 [![CI](https://github.com/SonicZhan/WatchParty-3D/actions/workflows/ci.yml/badge.svg)](https://github.com/SonicZhan/WatchParty-3D/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/SonicZhan/WatchParty-3D)](https://github.com/SonicZhan/WatchParty-3D/releases)
+[![Changelog](https://img.shields.io/badge/Changelog-查看更新日志-blue)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=node.js&logoColor=white)
 ![Three.js](https://img.shields.io/badge/Three.js-Zero--Build-black?logo=threedotjs)
@@ -175,6 +177,7 @@ node --test server/huya-live.test.mjs server/room.test.mjs server/room-admin.tes
 
 ---
 
-## 开源协议 / License
+## 更新日志与开源协议 / Changelog & License
 
-本项目原创代码基于 [MIT License](LICENSE) 开源；引用的第三方开源库与开放许可素材遵循其各自协议，非开源商业游戏资产与战队商标权归各自权利人所有（详见上文声明）。
+- 版本更新记录见 [CHANGELOG.md](CHANGELOG.md)（每次发版均会同步附带当次更新详情到 GitHub Releases）。
+- 本项目原创代码基于 [MIT License](LICENSE) 开源；引用的第三方开源库与开放许可素材遵循其各自协议，非开源商业游戏资产与战队商标权归各自权利人所有（详见上文声明）。

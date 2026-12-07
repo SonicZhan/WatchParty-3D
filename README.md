@@ -1,5 +1,11 @@
 # WatchParty-3D
 
+[![CI](https://github.com/SonicZhan/WatchParty-3D/actions/workflows/ci.yml/badge.svg)](https://github.com/SonicZhan/WatchParty-3D/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=node.js&logoColor=white)
+![Three.js](https://img.shields.io/badge/Three.js-Zero--Build-black?logo=threedotjs)
+![Docker](https://img.shields.io/badge/Docker-Compose_Ready-2496ED?logo=docker&logoColor=white)
+
 > 面向小团体与好友圈的开源自部署网页 3D 私人电竞观赛影厅——支持中键同屏标点、类 KOOK 实时语音沟通、房间留言板与同屏弹幕，以及持票选座与互动观赛道具。
 >
 > An open-source, self-hostable 3D multiplayer esports watch-party cinema in the browser, built for small friend groups—featuring middle-click screen pinging, real-time voice chat, room message board & live screen danmaku, ticketed seating, and interactive props.
@@ -14,6 +20,15 @@
 - 在此基础上，**WatchParty-3D** 更加聚焦于**开源、可自由部署与二次定制的私人观赛场景**：面向通常由数人至数十人组成的**小团体、社团或好友圈**，通过私有密码房间、内置实时语音沟通、同屏标点与互动道具，打造更贴近“和朋友坐在一起看比赛聊天”的沉浸式私密观赛空间。
 
 > Inspired by [**palpitei.win/arena**](https://palpitei.win/arena), **WatchParty-3D** shares the vision of lightweight, high-atmosphere 3D watch parties powered by Web + Three.js, while taking a different path: an **open-source, self-hostable, and customizable** private cinema tailored for small-to-medium groups (typically a few to a few dozen friends), centered around real-time voice communication and close-knit social interaction.
+
+### 定位与差异化 / Positioning & Comparison
+
+| 方案类型 / Category | 安装门槛 | 开源自部署 | 3D 影厅氛围 | 内置开黑语音 | 特色观赛互动 |
+|---|---|---|---|---|---|
+| 传统 2D 一起看（Watch2Gether 等） | 浏览器直开 | 部分开源 | 无 | 多需外接语音 | 进度同步 + 侧边聊天 |
+| 重度客户端 / VR 影院（Bigscreen / VRChat） | 需下载客户端 / VR | 闭源 | 极强 | 支持 | 空间社交 |
+| 闭源公共 3D 观赛大厅（Palpitei Arena） | 浏览器直开 | 闭源托管 | 万人体育场 | 无 | 阵营分座 + 赛事竞猜 |
+| **WatchParty-3D（本项目）** | **浏览器直开** | **MIT 开源 · Docker 一键部署** | **156 席暗光红丝绒巨幕厅** | **自由麦/PTT + RNNoise 降噪 + 空间/全局切换** | **中键同屏标点 + 留言板弹幕 + 手电/望远镜/战队队服** |
 
 ## 简介 / Overview
 

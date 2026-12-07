@@ -167,6 +167,9 @@
     const seatedEyeHeight=(seatedHip+eyeY-hipY)*size;
     const atlas=stockMaps();
     const bodyMat=new THREE.MeshPhysicalMaterial({map:atlas.map,normalMap:atlas.normalMap,color:0x15baa5,roughness:.48,metalness:.08,clearcoat:.32,clearcoatRoughness:.28});
+    const fpArmMat=new THREE.MeshPhysicalMaterial({color:0x15baa5,roughness:.48,metalness:.08,clearcoat:.32,clearcoatRoughness:.28});
+    const fpForearmGeo=new THREE.CylinderGeometry(.030,.046,.54,16);
+    const fpWristGeo=new THREE.SphereGeometry(.031,12,10);
     const eyeMat=new THREE.MeshStandardMaterial({map:atlas.map,color:0xffffff,roughness:.35});
     const pupilMat=new THREE.MeshStandardMaterial({color:0x080808,roughness:.55});
     const healthMat=new THREE.MeshStandardMaterial({map:atlas.health,color:0x60ff49,emissive:0x205711});
@@ -174,7 +177,7 @@
     const overlayMat=bodyMat.clone();
     overlayMat.depthTest=overlayMat.depthWrite=false;
     overlayMat.transparent=true;
-    const painted=[bodyMat,overlayMat];
+    const painted=[bodyMat,overlayMat,fpArmMat];
     const targets={486:torso,488:torso,494:lowerShell,495:jaw,496:lowerShell,497:lowerShell,498:lowerShell};
     for (const [index,{arm,leg,gaze}] of limbs.entries()) {
       targets[index ? 484 : 485]=arm;
@@ -226,6 +229,44 @@
         if (!disposed) for (const {id,geometry} of parts)
           if (id===492) attach(hand,geometry,overlayMat,card.renderOrder+1);
       }).catch(console.error);
+    }
+    function addFpClawHand(targetRoot,px,py,pz,rx,ry,rz,scale) {
+      const hand=pivot(targetRoot,px,py,pz);
+      hand.scale.setScalar(scale);
+      hand.rotation.set(rx,ry,rz,'YXZ');
+      const wrist=new THREE.Mesh(fpWristGeo,fpArmMat);
+      wrist.position.z=-.018;
+      wrist.castShadow=false;
+      wrist.receiveShadow=false;
+      const forearm=new THREE.Mesh(fpForearmGeo,fpArmMat);
+      forearm.rotation.x=Math.PI*.5;
+      forearm.position.z=-.285;
+      forearm.castShadow=false;
+      forearm.receiveShadow=false;
+      hand.add(wrist,forearm);
+      loaded.then(parts=>{
+        if (disposed) return;
+        for (const {id:partId,geometry} of parts) {
+          if (partId!==492) continue;
+          const mesh=new THREE.Mesh(geometry,bodyMat);
+          mesh.castShadow=false;
+          mesh.receiveShadow=false;
+          hand.add(mesh);
+        }
+      }).catch(console.error);
+      return hand;
+    }
+    function mountPropHands(propId,targetRoot) {
+      if (!targetRoot) return;
+      if (propId==='flashlight') {
+        addFpClawHand(targetRoot,-.054,-.058,-.038,-.66,.58,.52,.88);
+      } else if (propId==='lightboard' || propId==='artboard') {
+        for (const side of [-1,1])
+          addFpClawHand(targetRoot,side*.255,-.174,.068,-.34,Math.PI-side*.22,side*(Math.PI*.5),.82);
+      } else if (propId==='binoculars') {
+        for (const side of [-1,1])
+          addFpClawHand(targetRoot,side*.142,-.046,-.018,-.45,-side*.68,side*.15,.82);
+      }
     }
     function setColor(hex) { for (const material of painted) material.color.set(hex); }
     let nameLabel=null;
@@ -341,45 +382,41 @@
         arm.rotation.z=side*lerp(.045+.07*Math.abs(turn),2.65+.10*Math.sin(cheer*19),lift);
         elbow.rotation.x=-.92*crouch*(1-lift);
         grip.rotation.x=1.27+.14*Math.sin(stride)*gait;
-        if(board) {
+        if(board && !firstPerson) {
           arm.scale.setScalar(1);
-          // Keep elbows forward of chest and clear of hat brim & jersey while gripping dual handles.
-          if(firstPerson) {
-            arm.scale.y=1.48;
-            arm.rotation.set(-1.12-.22*raisedAmount+.30*crouch-side*.03*wave,0,side*.02+.03*wave);
-            elbow.rotation.x=-.28;
-          } else {
-            arm.rotation.set(-.96-.74*raisedAmount-side*.06*wave,0,side*(.04+.05*wave));
-            elbow.rotation.x=-.28+.10*raisedAmount;
-          }
+          arm.rotation.set(-.96-.74*raisedAmount-side*.06*wave,0,side*(-.04+.05*wave));
+          elbow.rotation.x=-.28+.10*raisedAmount;
           grip.rotation.x=-arm.rotation.x-elbow.rotation.x;
-        } else if(isFlashlight && side<0) {
+        } else if(isFlashlight && !firstPerson && side<0) {
           // One-handed right arm aiming the flashlight cleanly outside torso & claws.
           arm.scale.setScalar(1);
-          if(firstPerson) {
-            arm.rotation.set(-1.26-aimPitch*.55+.22*crouch,0,-.08);
-            elbow.rotation.x=-.26;
-          } else {
-            arm.rotation.set(-1.14-aimPitch*.68,aimYaw*.45,-.08);
-            elbow.rotation.x=-.28;
-          }
+          arm.rotation.set(-1.14-aimPitch*.68,aimYaw*.45,-.08);
+          elbow.rotation.x=-.28;
           grip.rotation.x=1.42;
-        } else if(isBinoculars) {
-          // Two-handed pose: clear of torso/jersey at chest when idle, smoothly lifted cleanly in front of eyes!
+        } else if(isBinoculars && !firstPerson) {
+          // Two-handed pose: both arms smoothly lift & angle inward so claws stay locked on the binocular barrels.
           arm.scale.setScalar(1);
-          const liftRot=lerp(-.96,-1.62-aimPitch*.36,raisedAmount);
-          const elbowRot=lerp(-.46,-1.06,raisedAmount);
-          const inwardZ=side*lerp(-.12,-.22,raisedAmount);
-          arm.rotation.set(liftRot,0,inwardZ);
+          const liftRot=lerp(-.88,-1.86-aimPitch*.42,raisedAmount);
+          const elbowRot=lerp(-.48,-.58,raisedAmount);
+          const inwardY=side*lerp(.12,.36,raisedAmount);
+          const inwardZ=side*lerp(-.14,-.32,raisedAmount);
+          arm.rotation.set(liftRot,inwardY,inwardZ);
           elbow.rotation.x=elbowRot;
-          grip.rotation.x=lerp(1.45,2.42,raisedAmount);
+          grip.rotation.x=lerp(1.45,2.05,raisedAmount);
+        } else if((board || isFlashlight || isBinoculars) && firstPerson) {
+          arm.rotation.set(-0.20*crouch,0,side*(0.06+0.07*Math.abs(turn)));
+          elbow.rotation.x=0;
         }
         eye.scale.y=1-.90*Math.max(0,1-Math.abs(time%4.2-3.9)/.085);
       }
-      hips.position.set(.025*Math.sin(stride)*gait,lerp(support,seatedHip,sit),-.10*sit-.07*crouch);
-      body.position.y=.004*Math.sin(time*2.5);
-      body.rotation.set(.10*gait+.22*lean+.035*sit-.09*cheerLift-.12*stopPulse,
-        .13*turn+.06*Math.sin(stride)*gait,-.11*turn);
+      const crouchedEyeY=.245;
+      const restHip=(1-.67*crouch)*(.31*(Math.cos(1.13*crouch)+Math.cos(.99*crouch))
+        *Math.cos(.18*crouch)+.016*Math.sin(.99*crouch));
+      const fpSway=firstPerson ? 0 : 1;
+      hips.position.set(.025*Math.sin(stride)*gait*fpSway,lerp(firstPerson ? restHip : support,seatedHip,sit),-.10*sit-.07*crouch);
+      body.position.y=firstPerson ? 0 : .004*Math.sin(time*2.5);
+      body.rotation.set((.10*gait-.12*stopPulse)*fpSway+.22*lean+.035*sit-.09*cheerLift,
+        (.13*turn+.06*Math.sin(stride)*gait)*fpSway,-.11*turn*fpSway);
       if (hold) {
         const {arm,elbow,grip}=limbs[0];
         arm.scale.setScalar(lerp(arm.scale.x,1,hold));
@@ -391,9 +428,6 @@
         grip.rotation.x=lerp(grip.rotation.x,lerp(2.00,2.77,inward),hold);
       }
       neck.rotation.set(-.6*body.rotation.x,clamp(headTurn,-1,1)+.16*turn,-.45*body.rotation.z);
-      const crouchedEyeY=.245;
-      const restHip=(1-.67*crouch)*(.31*(Math.cos(1.13*crouch)+Math.cos(.99*crouch))
-        *Math.cos(.18*crouch)+.016*Math.sin(.99*crouch));
       neck.position.y=lerp(eyeY,crouchedEyeY,crouch)-(eyeY-1.19)-restHip;
       const speech=clamp(state.speech || 0,0,1);
       if (speech > 0) speechPhase += dt*(22+9*speech);
@@ -417,45 +451,37 @@
       // Keep the contact on the lower edge while turning the paper towards the face.
       cardOffset.set(lerp(.099,-.099,inward),.045,0).applyQuaternion(cardRotation);
       ticketSocket.position.add(cardOffset.lerp(restOffset,1-hold));
+      boardHand.visible=!firstPerson && (propId==='artboard' || propId==='lightboard' || propId==='binoculars');
       if(propView) {
         if(isFlashlight) {
-          propSocket.visible=true;
-          if(firstPerson) {
-            // Sleek lower-right first-person flashlight held comfortably ahead of lens, clear of torso/arms.
-            const fpY=lerp(lerp(eyeY,crouchedEyeY,smoothstep(state.crouch||0,0,1))*size,seatedEyeHeight,sit);
-            propSocket.scale.setScalar(size*0.76);
-            propSocket.position.set(-.28*size,fpY-.24*size,.56*size);
-            propSocket.rotation.set(-aimPitch,clamp(headTurn,-1,1)+aimYaw*.55+.14,0,'YXZ');
-          } else {
+          propSocket.visible=!firstPerson;
+          if(!firstPerson) {
             propSocket.scale.setScalar(size);
-            toAvatarSpace(limbs[0].grip,propSocket.position.set(0,.008,.156));
+            toAvatarSpace(limbs[0].grip,propSocket.position.set(0,.012,.095));
             propSocket.rotation.set(-aimPitch,clamp(headTurn,-1,1)*.65+aimYaw*.55,0,'YXZ');
+            propSocket.translateZ(.03*size);
           }
         } else if(isBinoculars) {
           propSocket.scale.setScalar(size);
-          // Smoothly glide binoculars from chest hold (clear of torso/jersey) up in front of eyes (clear of glasses/eyeballs)!
-          toAvatarSpace(limbs[0].grip,propSocket.position.set(0,0,.162));
-          toAvatarSpace(limbs[1].grip,secondGrip.set(0,0,.162));
+          toAvatarSpace(limbs[0].grip,propSocket.position.set(0,0,.095));
+          toAvatarSpace(limbs[1].grip,secondGrip.set(0,0,.095));
           propSocket.position.lerp(secondGrip,.5);
-          toAvatarSpace(jaw,secondGrip.set(0,eyeY-jawY,.615));
-          propSocket.position.lerp(secondGrip,raisedAmount);
           propSocket.rotation.set(-aimPitch*raisedAmount,clamp(headTurn,-1,1)*raisedAmount,0,'YXZ');
-          // Hide barrels in own first-person view once pressed to eyes so twin-circle zoom stays clear.
-          propSocket.visible=!(firstPerson && raisedAmount>0.62);
+          propSocket.visible=!firstPerson;
         } else {
           propSocket.scale.setScalar(size);
-          propSocket.visible=true;
-          toAvatarSpace(limbs[0].grip,propSocket.position.set(0,0,.162));
-          toAvatarSpace(limbs[1].grip,secondGrip.set(0,0,.162));
+          propSocket.visible=!firstPerson;
+          toAvatarSpace(limbs[0].grip,propSocket.position.set(0,0,.095));
+          toAvatarSpace(limbs[1].grip,secondGrip.set(0,0,.095));
           secondGrip.sub(propSocket.position);
           propSocket.position.addScaledVector(secondGrip,.5);
           const yaw=Math.atan2(-secondGrip.z,secondGrip.x);
           const roll=Math.atan2(secondGrip.y,Math.hypot(secondGrip.x,secondGrip.z));
           propSocket.rotation.set(0,yaw,roll,'YXZ');
           propSocket.rotateX(.08+.06*raisedAmount);
-          // Offset slightly forward along board normal so claws grip dual handles without piercing the panel.
-          propSocket.translateZ((.035+.03*raisedAmount)*size);
-          if(firstPerson) { propSocket.translateY(-.20*size); propSocket.translateZ(.05*size); }
+          // Shift upward in board space so dual lower handles (y=-0.138) seat inside both claw cradles.
+          propSocket.translateY(.138*size);
+          propSocket.translateZ(.012*size);
         }
       }
         // Use the eye height of the neutral face so speech and blinking cannot shake the camera.
@@ -469,7 +495,8 @@
       propView=null;
       removeNameLabel();
       for (const {view} of Object.values(gearViews)) view?.dispose();
-      for (const material of [bodyMat,eyeMat,pupilMat,healthMat,shadeMat,overlayMat]) material.dispose();
+      for (const geo of [fpForearmGeo,fpWristGeo]) geo.dispose();
+      for (const material of [bodyMat,fpArmMat,eyeMat,pupilMat,healthMat,shadeMat,overlayMat]) material.dispose();
     }
     pose({},0);
     function getPropLight(target) {
@@ -489,7 +516,7 @@
       propView.getBeamWorld(originOut, dirOut);
       return { active: true, firstPerson };
     }
-    return {root,pingParts,pose,ready,setColor,setTeam,setGear,setPropDesign,setNameLabel,setFirstPerson,getVoiceWorld,getPropLight,getFlashlightBeam,seatedEyeHeight,ticketSocket,mountTicketHand,dispose,
+    return {root,pingParts,pose,ready,setColor,setTeam,setGear,setPropDesign,setNameLabel,setFirstPerson,getVoiceWorld,getPropLight,getFlashlightBeam,seatedEyeHeight,ticketSocket,mountTicketHand,mountPropHands,dispose,
       getEyeLocal:target=>target.copy(eyes),getCameraEyeLocal:target=>target.copy(cameraEyes)};
   };
 })();

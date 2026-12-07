@@ -741,11 +741,19 @@
   });
 
   window.addEventListener('keydown', event => {
-    if (!enabled || event.altKey || event.ctrlKey || event.metaKey || event.isComposing ||
+    if (!enabled || event.altKey || event.metaKey ||
         event.target.closest?.(editable) || stage.classList.contains('focused')) return;
     if (window.cinemaPropEditor?.isOpen()) return;
     const modal = document.querySelector('dialog[open]');
     if (modal && modal !== dialog) return;
+    const hotbarDigit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code) || (!event.shiftKey && /^[1-9]$/.exec(event.key));
+    if (hotbarDigit && !dialog.open) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) select(Number(hotbarDigit[1]) - 1);
+      return;
+    }
+    if (event.ctrlKey || event.isComposing) return;
     if (event.code === 'Tab' && !event.shiftKey) {
       const fullscreen = document.fullscreenElement === stage;
       if (dialog.open && !fullscreen) return;

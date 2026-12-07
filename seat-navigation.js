@@ -83,23 +83,109 @@
       return withinRoom(x,z) && chairTop(x,z) === -Infinity;
     }
 
+    function blockingNormal(x, z, maxChair) {
+      let nx = 0, nz = 0;
+      const inFrontOfScreen = Math.abs(x - screen.x) <= screen.width / 2 + bodyRadius;
+      const front = inFrontOfScreen ? screen.z + plan.screenDepth(x - screen.x) : bounds.minZ;
+      const hw = halfWidthAt(z);
+      if (Math.abs(x) > hw - bodyRadius) {
+        const slope = (halfWidthAt(z + 0.05) - halfWidthAt(z - 0.05)) / 0.1;
+        const nLen = Math.hypot(1, slope) || 1;
+        nx += (-Math.sign(x)) / nLen;
+        nz += slope / nLen;
+      }
+      if (z > bounds.maxZ - bodyRadius) nz -= 1;
+      if (z < front + bodyRadius) {
+        if (inFrontOfScreen && typeof plan.screenDepth === 'function') {
+          const df = (plan.screenDepth(x + 0.05 - screen.x) - plan.screenDepth(x - 0.05 - screen.x)) / 0.1;
+          const nLen = Math.hypot(df, 1) || 1;
+          nx -= df / nLen;
+          nz += 1 / nLen;
+        } else {
+          nz += 1;
+        }
+      }
+      const obstacles = collisionCells.get(key(cell(x), cell(z)));
+      if (obstacles) {
+        for (const { seat, sin, cos } of obstacles) {
+          const dx = x - seat.x, dz = z - seat.z;
+          const side = cos * dx - sin * dz, forward = sin * dx + cos * dz;
+          for (const part of parts) {
+            if (seat.baseY + part.top <= maxChair) continue;
+            const minX = part.center - part.half, maxX = part.center + part.half;
+            const cx = Math.max(minX, Math.min(maxX, side));
+            const cz = Math.max(part.rear, Math.min(part.front, forward));
+            let ox = side - cx, oz = forward - cz;
+            if (ox * ox + oz * oz >= bodyRadius * bodyRadius) continue;
+            if (ox === 0 && oz === 0) {
+              const dl = side - minX, dr = maxX - side;
+              const db = forward - part.rear, df = part.front - forward;
+              const best = Math.min(dl, dr, db, df);
+              if (best === dl) ox = -1;
+              else if (best === dr) ox = 1;
+              else if (best === db) oz = -1;
+              else oz = 1;
+            }
+            const oLen = Math.hypot(ox, oz) || 1;
+            ox /= oLen;
+            oz /= oLen;
+            nx += cos * ox + sin * oz;
+            nz += -sin * ox + cos * oz;
+          }
+        }
+      }
+      const len = Math.hypot(nx, nz);
+      return len > 1e-6 ? { nx: nx / len, nz: nz / len } : null;
+    }
+
     function move(pos, dx, dz, clearance, airborne) {
-      if (dx === 0 && dz === 0) return {wallX:false, wallZ:false, rise:0};
-      const base = surfaceHeight(pos.x,pos.y);
+      if (dx === 0 && dz === 0) return { wallX: false, wallZ: false, blocked: false, nx: 0, nz: 0, rise: 0 };
+      const base = surfaceHeight(pos.x, pos.y);
       let support = base;
-      function canEnter(x,z) {
-        if (!withinRoom(x,z)) return false;
-        const chair = chairTop(x,z), floor = plan.floorHeight(x,z);
-        if (floor > base + clearance + 1e-6 ||
-            chair > base + (airborne ? clearance : 0) + 1e-6) return false;
-        support = Math.max(floor,chair);
+      const maxFloor = base + clearance + 1e-6;
+      const maxChair = base + (airborne ? clearance : 0) + 1e-6;
+      function canEnter(x, z) {
+        if (!withinRoom(x, z)) return false;
+        const chair = chairTop(x, z), floor = plan.floorHeight(x, z);
+        if (floor > maxFloor || chair > maxChair) return false;
+        support = Math.max(floor, chair);
         return true;
       }
-      const wallX = dx !== 0 && !canEnter(pos.x+dx,pos.y);
+
+      if (canEnter(pos.x + dx, pos.y + dz)) {
+        pos.x += dx;
+        pos.y += dz;
+        return { wallX: false, wallZ: false, blocked: false, nx: 0, nz: 0, rise: support - base };
+      }
+
+      const norm = blockingNormal(pos.x + dx, pos.y + dz, maxChair);
+      if (norm) {
+        const dot = dx * norm.nx + dz * norm.nz;
+        if (dot < 0) {
+          const sx = dx - dot * norm.nx, sz = dz - dot * norm.nz;
+          if (Math.hypot(sx, sz) > 1e-9) {
+            if (canEnter(pos.x + sx, pos.y + sz)) {
+              pos.x += sx;
+              pos.y += sz;
+              return { wallX: Math.abs(norm.nx) > 0.85, wallZ: Math.abs(norm.nz) > 0.85, blocked: true, nx: norm.nx, nz: norm.nz, rise: support - base };
+            }
+            if (canEnter(pos.x + sx * 0.65, pos.y + sz * 0.65)) {
+              pos.x += sx * 0.65;
+              pos.y += sz * 0.65;
+              return { wallX: Math.abs(norm.nx) > 0.85, wallZ: Math.abs(norm.nz) > 0.85, blocked: true, nx: norm.nx, nz: norm.nz, rise: support - base };
+            }
+          }
+        }
+      }
+
+      const wallX = dx !== 0 && !canEnter(pos.x + dx, pos.y);
       if (!wallX) pos.x += dx;
-      const wallZ = dz !== 0 && !canEnter(pos.x,pos.y+dz);
+      const wallZ = dz !== 0 && !canEnter(pos.x, pos.y + dz);
       if (!wallZ) pos.y += dz;
-      return {wallX,wallZ,rise:support-base};
+      let fnx = wallX ? -Math.sign(dx) : 0, fnz = wallZ ? -Math.sign(dz) : 0;
+      const fLen = Math.hypot(fnx, fnz);
+      if (fLen > 0) { fnx /= fLen; fnz /= fLen; }
+      return { wallX, wallZ, blocked: wallX || wallZ, nx: fnx, nz: fnz, rise: support - base };
     }
     // Choose the straight approach in clear areas, then try the row walkway.
     function ticketApproach(seat) {

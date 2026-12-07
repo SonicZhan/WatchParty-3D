@@ -303,8 +303,8 @@
       root.add(emitter);
 
       // Volumetric spotlight beam cone: narrow (0.052) at lens (z=0), expanding cleanly along +Z.
-      const beamLen = 7.2;
-      const beamGeo = new THREE.CylinderGeometry(2.35, 0.052, beamLen, 32, 1, true);
+      const beamLen = 12.5;
+      const beamGeo = new THREE.CylinderGeometry(4.8, 0.052, beamLen, 32, 1, true);
       beamGeo.translate(0, beamLen / 2, 0);
       beamGeo.rotateX(Math.PI / 2);
       geometries.push(beamGeo);
@@ -375,14 +375,14 @@
       };
       updateLightFn = (time, raised, isFirstPerson = false) => {
         const on = raised > 0.05;
-        lensMat.emissiveIntensity = on ? 1.6 * raised : 0;
+        lensMat.emissiveIntensity = on ? 2.8 * raised : 0;
         switchMat.emissiveIntensity = on ? 1.1 : 0.15;
         beam.visible = on;
         if (on) {
           beam.scale.setScalar(1);
           beamMat.uniforms.uTime.value = time;
           beamMat.uniforms.uEdgePow.value = isFirstPerson ? 1.55 : 2.35;
-          beamMat.uniforms.uOpacity.value = (isFirstPerson ? 0.065 : 0.145) * raised;
+          beamMat.uniforms.uOpacity.value = (isFirstPerson ? 0.11 : 0.24) * raised;
         } else {
           beam.scale.setScalar(0);
           beamMat.uniforms.uOpacity.value = 0;

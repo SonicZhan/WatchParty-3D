@@ -297,7 +297,30 @@
             社团联动：<a href="https://cn.nbtesportsclub.online/" target="_blank" rel="noopener noreferrer">宁波理工电竞社</a>
           </p>
         </form>
-        <button id="room-skip-mic" class="gh-btn-secondary" type="button" hidden>只收听，继续入房</button>
+        <div id="room-mic-guide" class="gh-mic-guide" role="status" aria-live="polite" hidden>
+          <div class="gh-mic-guide-head">
+            <span class="gh-mic-guide-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="7" y="2.5" width="6" height="9.5" rx="3"/>
+                <path d="M4.5 9.8a5.5 5.5 0 0 0 11 0"/>
+                <path d="M10 15.3V18"/>
+                <path d="M7.2 18h5.6"/>
+              </svg>
+            </span>
+            <strong class="gh-mic-guide-title">请在浏览器提示中允许使用麦克风</strong>
+          </div>
+          <p id="room-mic-guide-sub" class="gh-mic-guide-sub"></p>
+        </div>
+        <button id="room-skip-mic" class="gh-btn-secondary gh-skip-mic-btn" type="button" hidden>
+          <span class="gh-skip-mic-label">只收听，继续入房</span>
+          <span id="room-skip-mic-lock" class="gh-skip-mic-lock" aria-hidden="true">
+            <svg class="gh-lock-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3.25" y="7.25" width="9.5" height="6.75" rx="1.75"/>
+              <path d="M5.5 7.25V5.25a2.5 2.5 0 0 1 5 0v2"/>
+            </svg>
+            <span id="room-skip-mic-countdown" class="gh-skip-mic-countdown">5s</span>
+          </span>
+        </button>
         <div id="room-roster" hidden>
           <ul id="room-members"></ul>
           <label class="relay-choice"><input id="voice-relay" type="checkbox" /> <span id="voice-relay-label">语音固定走房间中继</span></label>

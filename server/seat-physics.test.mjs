@@ -43,3 +43,29 @@ test('normal jumps land on a cushion and back, then walking over the edge falls'
   }
   assert.ok(falling);
 });
+
+test('diagonal movement against an angled chair slides smoothly instead of dead-stopping',()=>{
+  // Wing seats have non-zero yaw; brushing into one at an angle should slide laterally along it.
+  const wing = plan.seats.find(s=>Math.abs(s.yaw)>0.1);
+  assert.ok(wing,'expected angled wing seat');
+  const sx = Math.sin(wing.yaw), sz = Math.cos(wing.yaw);
+  const start = nav.ticketApproach(wing);
+  const pos = {x:start.x,y:start.z};
+  const motion = CinemaMovement.create(plan.spectatorScale);
+  // Steer diagonally into the chair backrest/front edge so wall sliding engages without climbing.
+  const dirX = -sx * 0.72 + sz * 0.69;
+  const dirZ = -sz * 0.72 - sx * 0.69;
+  let slideCount = 0;
+  for(let i=0;i<90;i++) {
+    const beforeX = pos.x, beforeY = pos.y;
+    const contactState = {blocked:false};
+    motion.advance(1/120,{x:dirX,z:dirZ},(dx,dz,clearance,airborne)=>{
+      const c = nav.move(pos,dx,dz,clearance,airborne);
+      if(c.blocked) contactState.blocked = true;
+      return c;
+    });
+    if(contactState.blocked && Math.hypot(pos.x-beforeX,pos.y-beforeY)>1e-4) slideCount++;
+  }
+  const travel = Math.hypot(pos.x-start.x,pos.y-start.z);
+  assert.ok(slideCount>=10 && travel>0.35,'expected angled chair sliding, got slideCount='+slideCount+' travel='+travel);
+});

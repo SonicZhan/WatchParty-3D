@@ -45,15 +45,16 @@ function chain(timed){
   for(let i=0;i<120;i++)room.advance(forward);
   const initial=room.state.speed;
   room.jump();
-  let theta=Math.PI/2,peak=0;
-  for(let i=0;i<102;i++){
+  let theta=Math.PI/2,peak=0,queued=false,landed=false,afterLand=0;
+  for(let i=0;i<140;i++){
     const control={x:Math.sin(theta),z:Math.cos(theta)};
-    const s=room.advance(control);
+    const s=room.advance(landed?idle:control);
     peak=Math.max(peak,s.speed);
     theta+=.008;
-    if(i===96 && timed)room.jump();
+    if(!landed && !queued && timed && s.jump>.88){ room.jump(); queued=true; }
+    if(s.landing>0 && !landed) landed=true;
+    if(landed && ++afterLand>=13) break;
   }
-  for(let i=0;i<13;i++)room.advance(idle);
   if(!timed)room.jump();
   const end=room.advance(idle);
   return {initial,peak,retained:end.speed,jump:end.jump};
@@ -71,12 +72,12 @@ test('hold sprint raises ground speed, releases smoothly, and yields to crouchin
     for(let i=0;i<120;i++)room.advance(input);
     return room.state.speed/scale;
   };
-  assert.ok(Math.abs(hold(forward)-2.85)<1e-8);
-  assert.ok(Math.abs(hold({...forward,sprint:true})-4.4)<1e-8);
+  assert.ok(Math.abs(hold(forward)-3.45)<1e-8);
+  assert.ok(Math.abs(hold({...forward,sprint:true})-5.45)<1e-8);
   const released=room.advance(forward).speed/scale;
-  assert.ok(released<4.4 && released>2.85);
-  assert.ok(Math.abs(hold(forward)-2.85)<1e-8);
-  assert.ok(Math.abs(hold({...forward,crouch:true,sprint:true})-1.2)<1e-5);
+  assert.ok(released<5.45 && released>3.45);
+  assert.ok(Math.abs(hold(forward)-3.45)<1e-8);
+  assert.ok(Math.abs(hold({...forward,crouch:true,sprint:true})-1.55)<1e-5);
 });
 test('sprinting carries momentum into a jump without boosting airborne acceleration',()=>{
   const held=arena(), released=arena();
@@ -84,14 +85,14 @@ test('sprinting carries momentum into a jump without boosting airborne accelerat
     for(let i=0;i<120;i++)room.advance({...forward,sprint:true});
     room.jump();
   }
-  for(let i=0;i<100;i++) {
+  for(let i=0;i<60;i++) {
     const direction={x:Math.cos(i*.008),z:-Math.sin(i*.008)};
     const a=held.advance({...direction,sprint:true});
     const b=released.advance(direction);
     assert.deepEqual(a,b);
-    assert.ok(a.jump>=0 && a.speed<=7*scale+1e-8);
+    assert.ok(a.jump>=0 && a.speed<=7.8*scale+1e-8);
   }
-  assert.ok(held.state.speed>=4.4*scale);
+  assert.ok(held.state.speed>=5.45*scale);
 });
 
 test('pace scaling applies to walking, sprinting and crouching',()=>{
@@ -154,4 +155,96 @@ test('stock avatar bends its original limb geometry and keeps crouching feet on 
   assert.equal(knees,2);
   console.log({stand,duck});
   avatar.dispose();
+});
+
+test('coyote time allows jumping briefly after stepping off a ledge and expires cleanly',()=>{
+  const drop=.85;
+  const early=arena(120,(x,z)=>z<.5?drop:0);
+  const late=arena(120,(x,z)=>z<.5?drop:0);
+  const stepUntilAir=room=>{
+    for(let i=0;i<120;i++){
+      const s=room.advance(forward);
+      if(!s.grounded) return i;
+    }
+    assert.fail('never stepped off drop');
+  };
+  stepUntilAir(early);
+  for(let i=0;i<10;i++) early.advance(forward); // ~83ms (< 120ms coyote window)
+  early.jump();
+  const jumped=early.advance(forward);
+  assert.equal(jumped.tookOff,true);
+  assert.ok(jumped.vy>2.5);
+
+  stepUntilAir(late);
+  for(let i=0;i<22;i++) late.advance(forward); // ~183ms (> 120ms coyote window, still falling)
+  assert.equal(late.state.grounded,false);
+  late.jump();
+  const missed=late.advance(forward);
+  assert.equal(missed.tookOff,false);
+  assert.ok(missed.vy<=0);
+});
+
+test('generous jump buffer triggers immediate hop upon landing',()=>{
+  const room=arena(120);
+  room.jump();
+  let landedTick=-1;
+  for(let i=1;i<=120;i++){
+    const s=room.advance(forward);
+    if(landedTick<0 && s.landing>0){
+      landedTick=i;
+      break;
+    }
+  }
+  assert.ok(landedTick>0);
+  // Already queue ~120ms earlier by testing pre-landing jump buffer explicitly:
+  const buf=arena(120);
+  buf.jump();
+  buf.advance(forward);
+  let tookOffSecond=false;
+  for(let i=2;i<=landedTick+3;i++){
+    if(i===landedTick-14) buf.jump(); // 14 ticks (~117ms) before landing
+    const s=buf.advance(forward);
+    if(s.tookOff) tookOffSecond=true;
+  }
+  assert.ok(tookOffSecond);
+});
+
+test('asymmetric jump arc is snappy and descends faster than it rises',()=>{
+  const base=run(120), duck=run(120,true);
+  assert.ok(base.landing<0.78,'expected smooth air time < 0.78s, got '+base.landing);
+  assert.ok(base.apex>=0.94 && duck.apex>=1.12,'expected +10% jump apex >=0.94 / >=1.12, got '+base.apex+' / '+duck.apex);
+  const room=arena(120);
+  room.jump();
+  let peakTick=0, prevH=0, landTick=0;
+  for(let i=1;i<=120;i++){
+    const s=room.advance(forward);
+    if(s.height>=prevH){ prevH=s.height; peakTick=i; }
+    if(s.landing>0){ landTick=i; break; }
+  }
+  const riseTicks=peakTick, fallTicks=landTick-peakTick;
+  assert.ok(fallTicks<riseTicks,'fall ('+fallTicks+') should be faster than rise ('+riseTicks+')');
+});
+
+test('counter-strafing reverses direction sharply compared to coasting',()=>{
+  const coast=arena(120), counter=arena(120);
+  for(const r of [coast,counter]) for(let i=0;i<120;i++) r.advance({...forward,sprint:true});
+  for(let i=0;i<12;i++){
+    coast.advance(idle);
+    counter.advance({x:0,z:-1});
+  }
+  assert.ok(counter.state.vz<coast.state.vz-1.0);
+});
+
+test('takeoff and landing emit reliable telemetry',()=>{
+  const room=arena(120);
+  room.jump();
+  const first=room.advance(forward);
+  assert.equal(first.tookOff,true);
+  assert.equal(first.grounded,false);
+  let impact=0;
+  for(let i=0;i<120;i++){
+    const s=room.advance(forward);
+    if(s.landing>0){ impact=s.landing; break; }
+  }
+  assert.ok(impact>0.2 && impact<=1,'expected positive landing impact, got '+impact);
 });

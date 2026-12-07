@@ -35,9 +35,18 @@ function buildLounge(scene) {
   const brass = standard(0xc3a374, 0.30, { metalness: 0.82 });
   const brushedSteel = standard(0xaeb3be, 0.28, { metalness: 0.85 });
   const plaqueBack = standard(0x201c1c, 0.42, { metalness: 0.48 });
-  const boothGlass = physical(0x10141c, 0.08, {
-    metalness: 0.12, reflectivity: 0.95, clearcoat: 1.0, clearcoatRoughness: 0.06
+  const boothGlass = physical(0x162030, 0.05, {
+    metalness: 0.08, reflectivity: 0.95, clearcoat: 1.0, clearcoatRoughness: 0.04,
+    transparent: true, opacity: 0.22, depthWrite: false
   });
+  const boothLensGlass = physical(0x4b78b8, 0.06, {
+    metalness: 0.22, clearcoat: 1.0, clearcoatRoughness: 0.04,
+    emissive: 0x8cbcff, emissiveIntensity: 0.72
+  });
+  const boothGreenLed = unlit(0x32a866);
+  const boothAmberLed = unlit(0xc4802a);
+  const boothCyanLed = unlit(0x4ea8de);
+  const boothMonitorGlow = unlit(0x1b344f);
   const stepEdge = standard(0x6c6258, 0.56, { metalness: 0.45, emissive: 0x3b2915, emissiveIntensity: 0.22 });
   const redLight = unlit(0x6b1d24);
   const warmLight = unlit(0xb58d58);
@@ -253,6 +262,19 @@ function buildLounge(scene) {
     return near;
   }
 
+  function wallBackZ(x, minStartZ) {
+    const hw = plan.halfWidthAt ? plan.halfWidthAt.bind(plan) : (z => Math.abs(sideX(1, z)));
+    const absX = Math.abs(x);
+    if (absX <= hw(maxZ)) return maxZ;
+    let lo = minStartZ, hi = maxZ;
+    for (let i = 0; i < 18; i++) {
+      const mid = (lo + hi) * 0.5;
+      if (hw(mid) >= absX) lo = mid;
+      else hi = mid;
+    }
+    return Math.min(maxZ, lo + 0.08);
+  }
+
   const rowMarkerEntries = [];
   let previousTop = 0;
   for (let stepIdx = 0; stepIdx < plan.steps.length; stepIdx++) {
@@ -262,13 +284,14 @@ function buildLounge(scene) {
     const front = x => step.frontZAt ? step.frontZAt(x) : frontZ;
     const back = x => step.backZAt ? step.backZAt(x) : backZ;
     const fl = treadLimit(-1, front), fr = treadLimit(1, front);
-    const bl = treadLimit(-1, back), br = treadLimit(1, back);
     for (let i = 0; i < 96; i++) {
       const x0 = fl + (fr - fl) * i / 96, x1 = fl + (fr - fl) * (i + 1) / 96;
-      const xb0 = bl + (br - bl) * i / 96, xb1 = bl + (br - bl) * (i + 1) / 96;
-      const a = [x0, topY, front(x0)], b = [x1, topY, front(x1)];
-      quad(a, [xb0, topY, back(xb0)], [xb1, topY, back(xb1)], b);
-      quad(a, b, [x1, previousTop, b[2]], [x0, previousTop, a[2]]);
+      const zf0 = front(x0), zf1 = front(x1);
+      const zb0 = Math.max(zf0, Math.min(back(x0), wallBackZ(x0, zf0)));
+      const zb1 = Math.max(zf1, Math.min(back(x1), wallBackZ(x1, zf1)));
+      const a = [x0, topY, zf0], b = [x1, topY, zf1];
+      quad(a, [x0, topY, zb0], [x1, topY, zb1], b);
+      quad(a, b, [x1, previousTop, zf1], [x0, previousTop, zf0]);
     }
     const aisles = aisleCenters(frontZ);
     for (const x of [fl + 0.36, ...aisles, fr - 0.36]) {
@@ -398,9 +421,39 @@ function buildLounge(scene) {
   const haloPlane = new THREE.PlaneGeometry(0.68, 0.68);
   const exitFacePlane = new THREE.PlaneGeometry(0.42, 0.155);
 
-  // Side walls: acoustic panels, vertical walnut wood slats, architectural wall sconces, surround speakers & exit alcoves.
+  // Side walls: acoustic panels, vertical walnut wood slats, architectural wall sconces, surround speakers & flush exit doors.
+  const exitDoorZs = [3.74, 14.45];
+  const exitClearance = 0.78;
+  const wallKnots = [minZ, 0, 2.58, 4.9, 13.5, 15.4];
+  function buildWallBays() {
+    const out = [];
+    for (let k = 0; k < wallKnots.length - 1; k++) {
+      const a = wallKnots[k], b = wallKnots[k + 1], len = b - a;
+      const n = Math.max(1, Math.round(len / 2.25));
+      for (let i = 0; i < n; i++) {
+        let segs = [[a + len * i / n, a + len * (i + 1) / n]];
+        for (const dz of exitDoorZs) {
+          const d0 = dz - exitClearance, d1 = dz + exitClearance;
+          const next = [];
+          for (const [s0, s1] of segs) {
+            if (s1 <= d0 || s0 >= d1) next.push([s0, s1]);
+            else {
+              if (s0 < d0) next.push([s0, d0]);
+              if (s1 > d1) next.push([d1, s1]);
+            }
+          }
+          segs = next;
+        }
+        for (const [s0, s1] of segs) {
+          if (s1 - s0 >= 0.28) out.push([s0, s1, (k + i) % 2 === 0]);
+        }
+      }
+    }
+    return out;
+  }
+  const wallBays = buildWallBays();
+
   for (const side of [-1, 1]) {
-    const bays = Math.max(6, Math.round(depth / 2.25));
     const segments = Math.ceil(depth / 0.14);
     for (let i = 0; i < segments; i++) {
       const z0 = minZ + depth * i / segments, z1 = minZ + depth * (i + 1) / segments;
@@ -410,47 +463,50 @@ function buildLounge(scene) {
     }
     function wallPiece(g, m, z, y, inset, sx, sy, sz, rx = 0, ry = 0, rz = 0, detail = false) {
       const slope = (sideX(side, z + 0.02) - sideX(side, z - 0.02)) / 0.04;
-      instance(g, m, sideX(side, z) - side * inset, y, z, sx, sy, sz, rx, ry + Math.atan(slope), rz, detail);
+      const yaw = Math.atan(slope);
+      const nx = -side * Math.cos(yaw), nz = side * Math.sin(yaw);
+      instance(g, m, sideX(side, z) + nx * inset, y, z + nz * inset, sx, sy, sz, rx, ry + yaw, rz, detail);
     }
-    for (let i = 0; i < bays; i++) {
-      const z = minZ + (i + 0.5) * depth / bays;
-      const wall = sideX(side, z);
-      const base = floorHeight(wall, z);
+    const nearExitDoor = (z, margin = exitClearance) => exitDoorZs.some(dz => Math.abs(z - dz) < margin);
+    for (const [bIdx, [z0, z1, isWoodBay]] of wallBays.entries()) {
+      const z = (z0 + z1) * 0.5;
+      const x0 = sideX(side, z0), x1 = sideX(side, z1);
+      const midX = (x0 + x1) * 0.5;
+      const base = floorHeight(midX, z);
       const ceil = ceilingAt(z);
       const h = Math.max(1.2, ceil - base - 0.42);
-      const sideLength = Math.hypot(depth / bays, sideX(side, z + depth / bays / 2) - sideX(side, z - depth / bays / 2));
+      const bayLen = Math.hypot(x1 - x0, z1 - z0);
+      const bayYaw = Math.atan2(x1 - x0, z1 - z0);
+      const nx = -side * Math.cos(bayYaw), nz = side * Math.sin(bayYaw);
+      const bayPiece = (g, m, y, inset, sx, sy, sz, detail = false) =>
+        instance(g, m, midX + nx * inset, y, z + nz * inset, sx, sy, sz, 0, bayYaw, 0, detail);
 
-      if (z < maxZ - 2.6) {
-        // Wainscot dark baseboard & acoustic dado rail.
-        wallPiece(box, black, z, base + 0.11, 0.04, 0.06, 0.22, sideLength - 0.03);
-        wallPiece(box, brass, z, base + 1.18, 0.055, 0.024, 0.024, sideLength - 0.04, 0, 0, 0, true);
+      bayPiece(box, black, base + 0.11, 0.036, 0.055, 0.22, Math.max(0.18, bayLen - 0.02));
+      bayPiece(box, brass, base + 1.18, 0.052, 0.022, 0.022, Math.max(0.18, bayLen - 0.03), true);
+      bayPiece(box, isWoodBay ? veneer : grille, base + h * 0.5 + 0.22, 0.030, 0.052, h, Math.max(0.18, bayLen - 0.05));
 
-        const isWoodBay = i % 2 === 0;
-        wallPiece(box, isWoodBay ? veneer : grille, z, base + h * 0.5 + 0.22, 0.032, 0.055, h, sideLength - 0.06);
-
-        // Vertical walnut acoustic slats on wood bays (detailed architectural rhythm).
-        if (isWoodBay && i > 0) {
-          const slatCount = 7;
-          const usable = sideLength - 0.22;
-          for (let s = 0; s < slatCount; s++) {
-            const sz = z - usable * 0.5 + (usable * s) / (slatCount - 1);
-            const sb = floorHeight(sideX(side, sz), sz);
-            const sh = Math.max(1, ceilingAt(sz) - sb - 0.48);
-            wallPiece(box, slatWood, sz, sb + sh * 0.5 + 0.24, 0.072, 0.042, sh, 0.052, 0, 0, 0, true);
-          }
+      // Vertical walnut acoustic slats on wider wood bays.
+      if (isWoodBay && bayLen > 0.72 && z0 > minZ + 0.8) {
+        const slatCount = Math.max(2, Math.round(bayLen * 3.1));
+        const usable = bayLen - 0.20;
+        for (let s = 0; s < slatCount; s++) {
+          const sz = z0 + 0.10 + (usable * s) / (slatCount - 1) * ((z1 - z0 - 0.20) / usable || 1);
+          if (nearExitDoor(sz, exitClearance + 0.04)) continue;
+          const sb = floorHeight(sideX(side, sz), sz);
+          const sh = Math.max(1, ceilingAt(sz) - sb - 0.48);
+          wallPiece(box, slatWood, sz, sb + sh * 0.5 + 0.24, 0.068, 0.038, sh, 0.050, 0, 0, 0, true);
         }
       }
 
-      // Vertical shadow-gap pilaster between bays (side-wall cylindrical sconces removed per review).
-      const pilasterZ = z - depth / bays * 0.5;
-      if (pilasterZ > minZ + 1.4 && pilasterZ < maxZ - 2.2) {
-        const pb = floorHeight(sideX(side, pilasterZ), pilasterZ);
-        const ph = Math.max(1.2, ceilingAt(pilasterZ) - pb - 0.35);
-        wallPiece(box, black, pilasterZ, pb + ph * 0.5 + 0.18, 0.065, 0.08, ph, 0.11);
+      // Vertical shadow-gap pilaster between wall bays (kept clear of wall bends & exit doors).
+      if (z0 > minZ + 1.4 && z0 < 15.1 && !nearExitDoor(z0, exitClearance + 0.08)) {
+        const pb = floorHeight(x0, z0);
+        const ph = Math.max(1.2, ceilingAt(z0) - pb - 0.35);
+        wallPiece(box, black, z0, pb + ph * 0.5 + 0.18, 0.060, 0.072, ph, 0.095);
       }
 
-      // Sculpted cinema surround speaker mounted high on acoustic bays.
-      if (i > 0 && i % 2 === 1 && z < maxZ - 2.4) {
+      // Sculpted cinema surround speaker mounted high on tall unobstructed acoustic bays.
+      if (!isWoodBay && bayLen > 1.2 && z > minZ + 1.8 && z < 14.0 && !nearExitDoor(z, 1.05)) {
         const y = base + (ceil - base) * 0.62;
         wallPiece(box, iron, z, y + 0.04, 0.095, 0.12, 0.06, 0.08, 0, 0, 0, true);
         wallPiece(speakerBodyGeo, speakerBack, z, y, 0.18, 1, 1, 1, 0, -side * Math.PI / 2, -side * 0.16);
@@ -458,53 +514,123 @@ function buildLounge(scene) {
         wallPiece(surroundCone, darkMetal, z, y - 0.09, 0.315, 0.125, 0.125, 1, 0, -side * Math.PI / 2, 0, true);
         wallPiece(surroundCone, darkMetal, z, y + 0.12, 0.315, 0.072, 0.055, 1, 0, -side * Math.PI / 2, 0, true);
       }
+      void bIdx;
     }
 
-    // Recessed emergency exit doors with panic push-bar and glowing EXIT lightbox.
-    for (const z of [Math.min(stageFrontZ + 1.15, maxZ - 3.2), maxZ - 1.25]) {
+    // Recessed emergency exit doors on flat wall segments with panic push-bar and glowing EXIT lightbox.
+    for (const z of exitDoorZs) {
       const base = floorHeight(sideX(side, z), z);
-      wallPiece(box, black, z, base + 1.10, 0.075, 0.12, 2.20, 1.24);
-      wallPiece(box, darkMetal, z, base + 1.07, 0.115, 0.045, 2.12, 1.12);
-      wallPiece(box, panel, z, base + 1.05, 0.132, 0.025, 2.04, 1.02);
+      wallPiece(box, black, z, base + 1.12, 0.072, 0.11, 2.24, 1.32);
+      wallPiece(box, darkMetal, z, base + 1.08, 0.108, 0.042, 2.14, 1.16);
+      wallPiece(box, panel, z, base + 1.05, 0.124, 0.024, 2.04, 1.04);
       // Panic push-bar & mounting brackets.
-      wallPiece(box, darkMetal, z - 0.36, base + 0.96, 0.165, 0.055, 0.065, 0.045, 0, 0, 0, true);
-      wallPiece(box, darkMetal, z + 0.36, base + 0.96, 0.165, 0.055, 0.065, 0.045, 0, 0, 0, true);
-      wallPiece(cylinder, brushedSteel, z, base + 0.96, 0.192, 0.015, 0.74, 0.015, Math.PI / 2, 0, 0);
+      wallPiece(box, darkMetal, z - 0.36, base + 0.96, 0.156, 0.052, 0.065, 0.045, 0, 0, 0, true);
+      wallPiece(box, darkMetal, z + 0.36, base + 0.96, 0.156, 0.052, 0.065, 0.045, 0, 0, 0, true);
+      wallPiece(cylinder, brushedSteel, z, base + 0.96, 0.184, 0.015, 0.74, 0.015, Math.PI / 2, 0, 0);
       // EXIT illuminated lightbox.
-      wallPiece(box, darkMetal, z, base + 2.34, 0.135, 0.055, 0.19, 0.46);
-      wallPiece(exitFacePlane, exitFaceMat, z, base + 2.34, 0.165, 1, 1, 1, 0, -side * Math.PI / 2);
+      wallPiece(box, darkMetal, z, base + 2.36, 0.126, 0.052, 0.19, 0.46);
+      wallPiece(exitFacePlane, exitFaceMat, z, base + 2.36, 0.154, 1, 1, 1, 0, -side * Math.PI / 2);
     }
   }
 
-  // Rear projection booth soffit & angled anti-glare observation windows.
-  const boothDepth = Math.min(2.0, depth * 0.12), boothWidth = width * 0.58;
-  const soffitBottom = rearFloor + 2.65;
-  if (ceilingAt(maxZ) > soffitBottom + 0.2) {
-    const soffitHeight = ceilingAt(maxZ) - soffitBottom + 0.08;
-    slab(grille, centerX, soffitBottom + soffitHeight * 0.5, maxZ - boothDepth * 0.5, boothWidth, soffitHeight, boothDepth);
-    slab(black, centerX, soffitBottom + 0.04, maxZ - boothDepth, boothWidth, 0.09, 0.065);
-    slab(brass, centerX, soffitBottom + 0.01, maxZ - boothDepth - 0.02, boothWidth - 0.1, 0.018, 0.022, true);
+  // Sleek cantilevered rear projection booth, recessed 3-port optical gallery & dual-laser cinema projector.
+  const boothWidth = 9.2;
+  const boothFrontZ = maxZ - 1.18;
+  const boothDepth = maxZ - boothFrontZ;
+  const boothBottomY = rearFloor + 2.38;
+  const boothWinY = rearFloor + 3.08;
+  const boothApronTopY = boothWinY - 0.54;
+  const boothSillTopY = boothWinY + 0.54;
+  const boothMidZ = boothFrontZ + boothDepth * 0.5;
+  const windowBayW = 4.86;
+  const centerPortW = 1.96;
+  const sidePortW = 1.24;
+  const sidePortOffsetX = 1.72;
+  const pierW = (boothWidth - windowBayW) * 0.5;
+
+  // Lower cantilevered apron with walnut soffit underside, brass reveals & recessed warm down-dots.
+  const apronH = boothApronTopY - boothBottomY;
+  slab(grille, centerX, boothBottomY + apronH * 0.5, boothMidZ, boothWidth, apronH, boothDepth);
+  slab(veneer, centerX, boothBottomY + 0.015, boothMidZ, boothWidth - 0.08, 0.03, boothDepth - 0.08);
+  slab(black, centerX, boothBottomY + 0.035, boothFrontZ - 0.015, boothWidth + 0.04, 0.075, 0.05);
+  slab(brass, centerX, boothBottomY + 0.012, boothFrontZ - 0.038, boothWidth - 0.06, 0.018, 0.020, true);
+  slab(brass, centerX, boothApronTopY - 0.012, boothFrontZ - 0.025, windowBayW + 0.24, 0.022, 0.036, true);
+  for (const sx of [-3.3, -1.1, 1.1, 3.3]) {
+    instance(cylinder, darkMetal, centerX + sx, boothBottomY - 0.004, boothFrontZ + 0.36, 0.042, 0.012, 0.042, 0, 0, 0, true);
+    instance(cylinder, warmLight, centerX + sx, boothBottomY - 0.010, boothFrontZ + 0.36, 0.024, 0.006, 0.024);
   }
-  const boothWinY = Math.min(ceilingY - 0.55, rearFloor + 2.42);
-  slab(black, centerX, boothWinY, maxZ - 0.04, 3.8, 0.62, 0.11);
-  slab(brass, centerX, boothWinY - 0.31, maxZ - 0.085, 3.82, 0.022, 0.04, true);
-  slab(brass, centerX, boothWinY + 0.31, maxZ - 0.085, 3.82, 0.022, 0.04, true);
-  for (const x of [-1, 0, 1]) {
-    slab(darkMetal, centerX + x * 1.02, boothWinY, maxZ - 0.07, 0.82, 0.42, 0.05);
-    instance(box, boothGlass, centerX + x * 1.02, boothWinY, maxZ - 0.095, 0.74, 0.35, 0.014, 0.09, 0, 0);
-  }
-  // Projection booth interior silhouette: digital cinema projector chassis, lens barrel & tiny status LEDs.
-  const boothGreenLed = unlit(0x2d8a55);
-  const boothAmberLed = unlit(0x9a6424);
-  slab(iron, centerX, boothWinY - 0.03, maxZ + 0.04, 0.56, 0.28, 0.22, true);
-  instance(cylinder, darkMetal, centerX, boothWinY, maxZ - 0.045, 0.090, 0.06, 0.090, Math.PI / 2, 0, 0, true);
-  instance(cylinder, brass, centerX, boothWinY, maxZ - 0.068, 0.068, 0.014, 0.068, Math.PI / 2, 0, 0, true);
-  instance(cylinder, warmLight, centerX, boothWinY, maxZ - 0.074, 0.044, 0.008, 0.044, Math.PI / 2, 0, 0, true);
-  instance(box, boothGreenLed, centerX + 0.20, boothWinY + 0.05, maxZ - 0.055, 0.014, 0.014, 0.008, 0, 0, 0, true);
-  instance(box, boothAmberLed, centerX + 0.23, boothWinY + 0.05, maxZ - 0.055, 0.014, 0.014, 0.008, 0, 0, 0, true);
-  // Sleek dark-metal + brass architectural handrails along side-wall walkway edges.
+
+  // Side booth piers with vertical walnut slats flanking the 3-port optical gallery.
+  const windowH = boothSillTopY - boothApronTopY;
   for (const side of [-1, 1]) {
-    const railZStart = 5.4, railZEnd = 14.4, railPosts = 5;
+    const px = centerX + side * (windowBayW * 0.5 + pierW * 0.5);
+    slab(grille, px, boothWinY, boothMidZ, pierW, windowH, boothDepth);
+    slab(veneer, px, boothWinY, boothFrontZ - 0.008, pierW - 0.14, windowH - 0.08, 0.035);
+    for (let s = 0; s < 5; s++) {
+      const sx = px - (pierW - 0.34) * 0.5 + ((pierW - 0.34) * s) / 4;
+      slab(slatWood, sx, boothWinY, boothFrontZ - 0.030, 0.050, windowH - 0.12, 0.036, true);
+    }
+  }
+
+  // Deep recessed booth chamber interior (visible through transparent anti-reflective ports).
+  slab(black, centerX, boothWinY, maxZ - 0.04, windowBayW + 0.12, windowH + 0.08, 0.08);
+  slab(darkMetal, centerX, boothApronTopY + 0.03, boothMidZ + 0.04, windowBayW, 0.06, boothDepth - 0.08);
+  slab(darkMetal, centerX, boothSillTopY - 0.03, boothMidZ + 0.04, windowBayW, 0.06, boothDepth - 0.08);
+  slab(black, centerX, boothSillTopY + 0.02, boothFrontZ - 0.015, boothWidth + 0.04, 0.075, 0.055);
+  slab(brass, centerX, boothSillTopY + 0.015, boothFrontZ - 0.035, windowBayW + 0.24, 0.022, 0.036, true);
+
+  // Outer port jambs, sleek vertical mullions & tilted transparent optical glass panes.
+  for (const mx of [-windowBayW * 0.5, -centerPortW * 0.5 - 0.05, centerPortW * 0.5 + 0.05, windowBayW * 0.5]) {
+    slab(darkMetal, centerX + mx, boothWinY, boothFrontZ + 0.02, 0.095, windowH + 0.04, 0.12);
+  }
+  instance(box, boothGlass, centerX, boothWinY, boothFrontZ - 0.012, centerPortW, windowH - 0.10, 0.016, 0.10, 0, 0);
+  for (const sx of [-sidePortOffsetX, sidePortOffsetX]) {
+    instance(box, boothGlass, centerX + sx, boothWinY, boothFrontZ - 0.012, sidePortW, windowH - 0.10, 0.016, 0.10, 0, 0);
+    // Booth interior operator desk & dim preview monitors visible behind flanking observation windows.
+    slab(iron, centerX + sx, boothApronTopY + 0.18, boothFrontZ + 0.56, 0.92, 0.05, 0.42, true);
+    slab(darkMetal, centerX + sx * 0.94, boothApronTopY + 0.39, boothFrontZ + 0.62, 0.46, 0.27, 0.04, true);
+    slab(boothMonitorGlow, centerX + sx * 0.94, boothApronTopY + 0.39, boothFrontZ + 0.595, 0.42, 0.23, 0.01, true);
+  }
+
+  // Detailed Dual-Laser Digital Cinema Projector inside center port aimed toward the screen.
+  slab(darkMetal, centerX - 0.18, boothApronTopY + 0.16, boothFrontZ + 0.54, 0.11, 0.28, 0.11, true);
+  slab(darkMetal, centerX + 0.18, boothApronTopY + 0.16, boothFrontZ + 0.54, 0.11, 0.28, 0.11, true);
+  slab(black, centerX, boothApronTopY + 0.30, boothFrontZ + 0.54, 0.64, 0.05, 0.52, true);
+  slab(iron, centerX, boothWinY - 0.02, boothFrontZ + 0.54, 0.84, 0.42, 0.70, true);
+  slab(darkMetal, centerX, boothWinY + 0.21, boothFrontZ + 0.54, 0.72, 0.05, 0.62, true);
+  for (let fin = -2; fin <= 2; fin++) {
+    slab(black, centerX + fin * 0.11, boothWinY + 0.24, boothFrontZ + 0.54, 0.03, 0.03, 0.54, true);
+  }
+  // Multi-stage stepped projection lens barrel, brass focus ring & glowing sapphire objective lens.
+  instance(cylinder, darkMetal, centerX, boothWinY, boothFrontZ + 0.17, 0.155, 0.11, 0.155, Math.PI / 2, 0, 0, true);
+  instance(cylinder, iron, centerX, boothWinY, boothFrontZ + 0.11, 0.125, 0.08, 0.125, Math.PI / 2, 0, 0, true);
+  instance(cylinder, brass, centerX, boothWinY, boothFrontZ + 0.075, 0.112, 0.022, 0.112, Math.PI / 2, 0, 0, true);
+  instance(cylinder, darkMetal, centerX, boothWinY, boothFrontZ + 0.045, 0.105, 0.045, 0.105, Math.PI / 2, 0, 0, true);
+  instance(cylinder, boothLensGlass, centerX, boothWinY, boothFrontZ + 0.028, 0.082, 0.012, 0.082, Math.PI / 2, 0, 0, true);
+  instance(cylinder, warmLight, centerX, boothWinY, boothFrontZ + 0.021, 0.034, 0.006, 0.034, Math.PI / 2, 0, 0, true);
+  // Subtle status LEDs on projector bezel.
+  instance(box, boothGreenLed, centerX + 0.30, boothWinY + 0.09, boothFrontZ + 0.185, 0.018, 0.018, 0.010, 0, 0, 0, true);
+  instance(box, boothAmberLed, centerX + 0.34, boothWinY + 0.09, boothFrontZ + 0.185, 0.018, 0.018, 0.010, 0, 0, 0, true);
+  instance(box, boothCyanLed, centerX - 0.32, boothWinY + 0.09, boothFrontZ + 0.185, 0.018, 0.018, 0.010, 0, 0, 0, true);
+
+  // Upper stepped acoustic bulkhead & walnut slats meeting the coffered ceiling.
+  const upperTopY = ceilingAt(boothFrontZ) + 0.12;
+  const upperH = upperTopY - boothSillTopY;
+  if (upperH > 0.2) {
+    const upperFrontZ = boothFrontZ + 0.30;
+    const upperDepth = maxZ - upperFrontZ;
+    slab(grille, centerX, boothSillTopY + upperH * 0.5, upperFrontZ + upperDepth * 0.5, boothWidth - 0.4, upperH, upperDepth);
+    slab(brass, centerX, boothSillTopY + 0.05, upperFrontZ - 0.015, boothWidth - 0.44, 0.020, 0.025, true);
+    const upperSlats = 17;
+    const slatSpan = boothWidth - 1.1;
+    for (let s = 0; s < upperSlats; s++) {
+      const sx = centerX - slatSpan * 0.5 + (slatSpan * s) / (upperSlats - 1);
+      slab(slatWood, sx, boothSillTopY + upperH * 0.5, upperFrontZ - 0.024, 0.055, upperH - 0.16, 0.040, true);
+    }
+  }
+  // Sleek dark-metal + brass architectural handrails along side-wall walkway edges (stopped clear of rear exit door).
+  for (const side of [-1, 1]) {
+    const railZStart = 5.4, railZEnd = 13.55, railPosts = 5;
     for (let p = 0; p < railPosts; p++) {
       const rz = railZStart + (railZEnd - railZStart) * p / (railPosts - 1);
       const rx = sideX(side, rz) - side * 0.24;
@@ -534,12 +660,12 @@ function buildLounge(scene) {
   const screen = standalone(screenGeometry, unlit(0x131318), screenX, screenY, screenZ);
   screen.name = 'Silver screen';
 
-  // Subtle volumetric cinema projector light beam from the rear booth toward the giant screen.
-  const beamStart = new THREE.Vector3(centerX, boothWinY, maxZ - 0.12);
+  // Subtle volumetric cinema projector light beam from the booth optical port toward the giant screen.
+  const beamStart = new THREE.Vector3(centerX, boothWinY, boothFrontZ - 0.03);
   const beamEnd = new THREE.Vector3(screenX, screenY, screenZ + 0.25);
   const beamDelta = beamEnd.clone().sub(beamStart);
   const beamLen = beamDelta.length();
-  const beamGeo = new THREE.CylinderGeometry(0.10, sw * 0.40, beamLen, 32, 1, true);
+  const beamGeo = new THREE.CylinderGeometry(0.11, sw * 0.36, beamLen, 36, 1, true);
   beamGeo.translate(0, -beamLen / 2, 0);
   beamGeo.rotateX(-Math.PI / 2);
   const projectorBeamMaterial = new THREE.ShaderMaterial({
@@ -569,9 +695,9 @@ function buildLounge(scene) {
       varying vec3 vViewDir;
       void main() {
         float along = clamp(1.0 - vUv.y, 0.0, 1.0);
-        float startFade = smoothstep(0.0, 0.10, along);
+        float startFade = smoothstep(0.0, 0.06, along);
         float endFade = 1.0 - smoothstep(0.58, 1.0, along);
-        float edge = pow(clamp(abs(dot(normalize(vNormalView), normalize(vViewDir))), 0.0, 1.0), 1.75);
+        float edge = pow(clamp(abs(dot(normalize(vNormalView), normalize(vViewDir))), 0.0, 1.0), 2.1);
         float shimmer = 0.88 + 0.12 * sin(vUv.x * 24.0 + uTime * 0.55) * cos(along * 18.0 - uTime * 0.35);
         float alpha = uOpacity * startFade * endFade * edge * shimmer;
         gl_FragColor = vec4(uColor, alpha);
@@ -684,12 +810,14 @@ function buildLounge(scene) {
   dustMotes.raycast = () => {};
   room.add(dustMotes);
 
-  // Stage apron & side stairs.
+  // Stage apron, walnut center ramp & enclosed side stairs.
   const stageBack = minZ + 0.02;
   const apronHalf = plan.stageHalfWidth, stairStart = plan.stageStairStart;
   const apronZ = plan.apronZ;
   const innerZ = x => apronZ(x) - plan.stageRampDepth;
-  const apronMaterial = standard(0x4a3941, 0.86);
+  const stageCheek = finish('Wood028', {
+    color: 0x261b17, tint: 0x5d483d, roughness: 0.62, normal: 0.22, side: THREE.DoubleSide
+  });
   const stageParts = new Map();
   function strip(material, left, right, near, far, count = 56) {
     if (!stageParts.has(material)) stageParts.set(material, { positions: [], indices: [] });
@@ -702,7 +830,8 @@ function buildLounge(scene) {
   }
   strip(stageFloor, -apronHalf, apronHalf, x => [stageHeight, stageBack], x => [stageHeight, innerZ(x)]);
   strip(brass, -stairStart, stairStart, x => [stageHeight + 0.005, innerZ(x) - 0.04], x => [stageHeight + 0.005, innerZ(x)]);
-  strip(apronMaterial, -stairStart, stairStart, x => [stageHeight, innerZ(x)], x => [0, apronZ(x)]);
+  strip(stageFloor, -stairStart, stairStart, x => [stageHeight, innerZ(x)], x => [0, apronZ(x)]);
+  strip(brass, -stairStart, stairStart, x => [0.005, apronZ(x) - 0.034], x => [0.005, apronZ(x)]);
   const treadDepth = plan.stageRampDepth / 4;
   for (const [left, right] of [[-apronHalf, -stairStart], [stairStart, apronHalf]]) for (let i = 0; i < 4; i++) {
     const y = (4 - i) * stageHeight / 4;
@@ -722,6 +851,33 @@ function buildLounge(scene) {
     g.computeVertexNormals();
     standalone(g, material, 0, 0, 0);
   }
+  // Seal both inner stair side cheeks at x = ±stairStart so no hollow step gaps show beside the sloped ramp.
+  const cheekPos = [], cheekUv = [], cheekIx = [];
+  for (const side of [-1, 1]) {
+    const x = side * stairStart;
+    const zBase = innerZ(x);
+    for (let i = 0; i < 4; i++) {
+      const yTop = (4 - i) * stageHeight / 4;
+      const z0 = zBase + i * treadDepth;
+      const z1 = zBase + (i + 1) * treadDepth;
+      const q = cheekPos.length / 3;
+      cheekPos.push(x, yTop, z0, x, yTop, z1, x, 0, z1, x, 0, z0);
+      cheekUv.push(z0 / 1.85, yTop / 1.85, z1 / 1.85, yTop / 1.85, z1 / 1.85, 0, z0 / 1.85, 0);
+      if (side < 0) cheekIx.push(q, q + 2, q + 1, q, q + 3, q + 2);
+      else cheekIx.push(q, q + 1, q + 2, q, q + 2, q + 3);
+    }
+    const zFront = apronZ(x);
+    const rLen = Math.hypot(zFront - zBase, stageHeight);
+    const rPitch = Math.atan2(stageHeight, zFront - zBase);
+    instance(box, brass, x - side * 0.012, stageHeight * 0.5 + 0.008, (zBase + zFront) * 0.5,
+      0.022, 0.016, rLen, rPitch, 0, 0, true);
+  }
+  const cheekGeo = new THREE.BufferGeometry();
+  cheekGeo.setAttribute('position', new THREE.Float32BufferAttribute(cheekPos, 3));
+  cheekGeo.setAttribute('uv', new THREE.Float32BufferAttribute(cheekUv, 2));
+  cheekGeo.setIndex(cheekIx);
+  cheekGeo.computeVertexNormals();
+  standalone(cheekGeo, stageCheek, 0, 0, 0);
 
   // Subtle stage apron footlight dots.
   for (let i = -5; i <= 5; i++) {
@@ -1052,7 +1208,7 @@ function buildLounge(scene) {
   }
 
   const culledGeos = new Set([back, seatPad, arm]);
-  const noShadowMats = new Set([underSeatMat, haloMat, exitFaceMat, warmLight, stepLed, redLight, boothGreenLed, boothAmberLed]);
+  const noShadowMats = new Set([underSeatMat, haloMat, exitFaceMat, warmLight, stepLed, redLight, boothGreenLed, boothAmberLed, boothCyanLed, boothMonitorGlow, boothLensGlass, boothGlass]);
   for (const [geometry, byKey] of batches) {
     for (const [key, byMat] of byKey) {
       for (const [material, transforms] of byMat) {

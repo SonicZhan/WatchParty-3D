@@ -71,7 +71,10 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   let connectionEpoch = 0, lastPositionedAt = 0, lastRoster = '', listening = false;
   let micStatus = {mode: 'off'};
   const skipMic = el('room-skip-mic');
-  let micDecision = null, leavingPage = false, modeRevision = 0;
+  const micGuide = el('room-mic-guide'), micGuideSub = el('room-mic-guide-sub');
+  const skipMicLock = el('room-skip-mic-lock'), skipMicCountdown = el('room-skip-mic-countdown');
+  const SKIP_MIC_LOCK_MS = 5000;
+  let micDecision = null, leavingPage = false, modeRevision = 0, skipMicTimer = null;
   const lastNameKey = 'cinema-last-name';
   const autoRoomKey = roomId => 'cinema-auto-room:' + location.origin + '|' + roomId;
   const promptLoginKey = roomId => 'cinema-prompt-login:' + location.origin + '|' + roomId;
@@ -221,6 +224,25 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       return ['off','ptt','open','open-muted'].includes(value) ? value : null;
     } catch { return null; }
   }
+  function clearSkipMicLock() {
+    clearInterval(skipMicTimer);
+    skipMicTimer = null;
+    skipMic.disabled = false;
+    delete skipMic.dataset.locked;
+    skipMic.removeAttribute('title');
+    if (skipMicLock) skipMicLock.hidden = true;
+  }
+  function renderMicGuideSub(openMode, talkKey) {
+    if (!micGuideSub) return;
+    micGuideSub.textContent = '';
+    if (openMode) {
+      micGuideSub.textContent = '入房后将使用自由麦。';
+      return;
+    }
+    const kbd = document.createElement('kbd');
+    kbd.textContent = talkKey;
+    micGuideSub.append('入房后按住 ', kbd, ' 才会发言。');
+  }
   async function prepareAdmissionMic(roomId) {
     const saved=savedMicChoice(roomId);
     if (saved === 'off' || saved === 'open-muted') {
@@ -232,15 +254,32 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     form.hidden = true;
     el('room-close').disabled = true;
     el('room-forget').hidden = true;
-    skipMic.hidden = false;
-    skipMic.focus();
+    status('');
     const talkKey = el('talk').querySelector('kbd').textContent;
-    status(saved === 'open' ? '请在浏览器提示中允许使用麦克风。入房后将使用自由麦。' :
-      '请在浏览器提示中允许使用麦克风。入房后按住 ' + talkKey + ' 才会发言。');
+    renderMicGuideSub(saved === 'open', talkKey);
+    if (micGuide) micGuide.hidden = false;
+    clearSkipMicLock();
+    skipMic.hidden = false;
+    skipMic.disabled = true;
+    skipMic.dataset.locked = 'true';
+    skipMic.title = '若不同意麦克风权限，需等待 5 秒后才能只收听继续入房';
+    if (skipMicLock) skipMicLock.hidden = false;
+    if (skipMicCountdown) skipMicCountdown.textContent = '5s';
+    const unlockAt = Date.now() + SKIP_MIC_LOCK_MS;
+    skipMicTimer = setInterval(() => {
+      const left = Math.ceil((unlockAt - Date.now()) / 1000);
+      if (left > 0) {
+        if (skipMicCountdown) skipMicCountdown.textContent = left + 's';
+      } else {
+        clearSkipMicLock();
+        if (dialog.open && !skipMic.hidden) skipMic.focus();
+      }
+    }, 150);
     const choice = await new Promise(resolve => {
       const finish = granted => {
         if (micDecision !== finish) return;
         micDecision = null;
+        clearSkipMicLock();
         if (!granted) voice.setMode('off');
         resolve(granted ? (saved === 'open' ? 'open' : 'ptt') : 'off');
       };
@@ -252,11 +291,13 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         } catch { finish(false); }
       })();
     });
+    clearSkipMicLock();
+    if (micGuide) micGuide.hidden = true;
     skipMic.hidden = true;
     el('room-close').disabled = false;
     if (!leavingPage) saveMicChoice(roomId, choice, true);
   }
-  skipMic.onclick = () => micDecision?.(false);
+  skipMic.onclick = () => { if (!skipMic.disabled) micDecision?.(false); };
   dialog.addEventListener('cancel', event => { if (micDecision) event.preventDefault(); });
   function drawVoice() {
     const s = micStatus;

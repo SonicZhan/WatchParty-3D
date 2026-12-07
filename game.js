@@ -95,6 +95,67 @@
   scene.add(avatar.root);
   const camera = new THREE.PerspectiveCamera(44, 1, 0.045*spectatorScale, 85);
   scene.add(camera);
+  const fpPropRoot = new THREE.Group();
+  camera.add(fpPropRoot);
+  const fpPropCache = new Map();
+  let fpPropId = '', fpPropView = null, fpPropRaised = 0;
+  function selectFpProp(id) {
+    const next = (id === 'artboard' || id === 'lightboard' || id === 'flashlight' || id === 'binoculars') ? id : '';
+    if (next === fpPropId) return;
+    if (fpPropView) {
+      fpPropView.updateLight?.(0, 0, true);
+      fpPropView.root.visible = false;
+    }
+    fpPropId = next;
+    fpPropRaised = 0;
+    if (next) {
+      if (!fpPropCache.has(next)) {
+        const created = window.spectatorProps.create(next, window.cinemaPropEditor?.getDesign() || {});
+        avatar.mountPropHands(next, created.root);
+        fpPropRoot.add(created.root);
+        fpPropCache.set(next, created);
+      }
+      fpPropView = fpPropCache.get(next);
+      fpPropView.root.visible = true;
+    } else {
+      fpPropView = null;
+    }
+  }
+  function updateFirstPersonProp(dt, active, item, raised) {
+    if (!active) {
+      fpPropRoot.visible = false;
+      fpPropView?.updateLight?.(clock, 0, true);
+      return;
+    }
+    selectFpProp(item);
+    if (!fpPropView) {
+      fpPropRoot.visible = false;
+      return;
+    }
+    fpPropRoot.visible = true;
+    fpPropRaised = fpPropId === 'flashlight' ? Number(Boolean(raised))
+      : lerp(fpPropRaised, Number(Boolean(raised)), ease(14, dt));
+    const breath = feelEnabled() ? Math.sin(clock * 2.1) * 0.0018 : 0;
+    if (fpPropId === 'flashlight') {
+      fpPropRoot.scale.setScalar(0.42);
+      fpPropRoot.position.set(0.18, -0.15 + breath, -0.34);
+      fpPropRoot.rotation.set(0.03, Math.PI + 0.08, 0, 'YXZ');
+      fpPropView.root.visible = true;
+      fpPropView.updateLight?.(clock, fpPropRaised, true);
+    } else if (fpPropId === 'binoculars') {
+      fpPropRoot.scale.setScalar(0.56);
+      fpPropRoot.position.set(0, lerp(-0.18, -0.02, fpPropRaised) + breath, lerp(-0.34, -0.19, fpPropRaised));
+      fpPropRoot.rotation.set(0, Math.PI, 0, 'YXZ');
+      fpPropView.root.visible = fpPropRaised <= 0.62;
+    } else {
+      fpPropRoot.scale.setScalar(0.42);
+      fpPropRoot.position.set(0, lerp(-0.22, -0.06, fpPropRaised) + breath, lerp(-0.46, -0.40, fpPropRaised));
+      const waveRot = feelEnabled() ? Math.sin(clock * 4.2) * 0.04 * fpPropRaised : 0;
+      fpPropRoot.rotation.set(lerp(-0.14, 0.04, fpPropRaised), 0, waveRot, 'YXZ');
+      fpPropView.root.visible = true;
+      fpPropView.updateLight?.(clock, fpPropRaised, true);
+    }
+  }
   const postFx = window.cinemaVisuals.createPostProcess(renderer, scene, camera);
   const lightboardLights = [0, 1].map(() => {
     const l = new THREE.PointLight(0xffffff, 0, 2.8, 2);
@@ -108,10 +169,9 @@
     const g = c.getContext('2d');
     const grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
     grad.addColorStop(0.00, 'rgba(255,252,242,1.0)');
-    grad.addColorStop(0.28, 'rgba(255,246,225,0.88)');
-    grad.addColorStop(0.55, 'rgba(255,238,205,0.42)');
-    grad.addColorStop(0.80, 'rgba(255,228,185,0.18)');
-    grad.addColorStop(0.92, 'rgba(255,234,198,0.22)');
+    grad.addColorStop(0.38, 'rgba(255,246,225,0.96)');
+    grad.addColorStop(0.66, 'rgba(255,238,205,0.68)');
+    grad.addColorStop(0.88, 'rgba(255,228,185,0.38)');
     grad.addColorStop(1.00, 'rgba(0,0,0,0.0)');
     g.fillStyle = grad;
     g.fillRect(0, 0, 128, 128);
@@ -121,7 +181,7 @@
   })();
   // Pool of 3 real SpotLights so both local player and peers see flashlight illumination across the hall.
   const flashlightPool = [0, 1, 2].map(() => {
-    const spot = new THREE.SpotLight(0xfff1d4, 0, 20, 0.34, 0.72, 1.75);
+    const spot = new THREE.SpotLight(0xfff3da, 0, 36, 0.48, 0.62, 1.2);
     spot.map = flashlightGobo;
     scene.add(spot);
     scene.add(spot.target);
@@ -201,7 +261,20 @@
     // Dynamic local point lights for up to 2 nearest raised/held spectator lightboards.
     const activeBoards = [];
     if (enabled) {
-      const checkBoard = av => {
+      const checkBoard = (av, isSelf) => {
+        if (isSelf && fpPropRoot.visible && fpPropId === 'lightboard' && fpPropView) {
+          const color = fpPropView.getGlowColor?.();
+          if (!color) return;
+          camera.updateWorldMatrix(true, false);
+          fpPropView.root.updateWorldMatrix(true, false);
+          fpPropView.root.getWorldPosition(propLightPos);
+          activeBoards.push({
+            x: propLightPos.x, y: propLightPos.y, z: propLightPos.z,
+            color, raised: fpPropRaised,
+            distSq: 0
+          });
+          return;
+        }
         const info = av?.getPropLight?.(propLightPos);
         if (!info) return;
         activeBoards.push({
@@ -210,8 +283,8 @@
           distSq: propLightPos.distanceToSquared(camera.position)
         });
       };
-      checkBoard(avatar);
-      for (const [, peerAvatar] of room.avatars()) checkBoard(peerAvatar);
+      checkBoard(avatar, true);
+      for (const [, peerAvatar] of room.avatars()) checkBoard(peerAvatar, false);
       activeBoards.sort((a, b) => a.distSq - b.distSq);
     }
     for (let i = 0; i < lightboardLights.length; i++) {
@@ -227,6 +300,19 @@
     // Dynamic SpotLights for active flashlights (self + all remote peers in room).
     const activeFlashes = [];
     const checkFlash = (av, isSelf) => {
+      if (isSelf && fpPropRoot.visible && fpPropId === 'flashlight' && fpPropView?.getBeamWorld) {
+        if (!flashlightOn) return;
+        camera.updateWorldMatrix(true, false);
+        fpPropView.root.updateWorldMatrix(true, false);
+        fpPropView.getBeamWorld(flashOrigin, flashDir);
+        camera.getWorldDirection(flashCamDir);
+        activeFlashes.push({
+          ox: flashOrigin.x, oy: flashOrigin.y, oz: flashOrigin.z,
+          dx: flashCamDir.x, dy: flashCamDir.y, dz: flashCamDir.z,
+          distSq: -1
+        });
+        return;
+      }
       const info = av?.getFlashlightBeam?.(flashOrigin, flashDir);
       if (!info) return;
       if (isSelf && (view === 'first' || (view === 'follow' && phase === 'sit'))) {
@@ -250,9 +336,9 @@
         continue;
       }
       spot.position.set(f.ox, f.oy, f.oz);
-      spot.target.position.set(f.ox + f.dx * 8, f.oy + f.dy * 8, f.oz + f.dz * 8);
+      spot.target.position.set(f.ox + f.dx * 12, f.oy + f.dy * 12, f.oz + f.dz * 12);
       spot.target.updateMatrixWorld();
-      spot.intensity = lerp(spot.intensity, 10.5, flashBlend);
+      spot.intensity = lerp(spot.intensity, 42, flashBlend);
     }
     // Sync cupholder cold drinks for occupied seats (~4 Hz).
     if (updateSeatDrinks && now >= nextDrinkSync) {
@@ -417,7 +503,103 @@
     stride = 0,
     headTurn = 0,
     keyboardGlance = 0,
-    stopPulse = 0;
+    stopPulse = 0,
+    brakePulse = 0;
+  let camRoll = 0,
+    landPitch = 0,
+    landPitchVel = 0,
+    speedFov = 0,
+    landSquash = 0;
+  let lastVelX = 0,
+    lastVelZ = 0,
+    lastStrideStep = 0;
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const feelEnabled = () => !(reducedMotion && reducedMotion.matches);
+  const moveAudio = (() => {
+    let ctx = null, noise = null;
+    function ready() {
+      if (window.cinemaSettings?.get().deafened) return null;
+      const AudioCtor = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtor) return null;
+      if (!ctx) {
+        try { ctx = new AudioCtor(); } catch { return null; }
+      }
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (ctx.state !== 'running') return null;
+      if (!noise) {
+        noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.22), ctx.sampleRate);
+        const ch = noise.getChannelData(0);
+        for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+      }
+      return ctx;
+    }
+    return {
+      footstep({ sprint, crouch, side }) {
+        const audio = ready();
+        if (!audio) return;
+        const t = audio.currentTime;
+        const dur = crouch ? 0.045 : 0.055;
+        const src = audio.createBufferSource();
+        src.buffer = noise;
+        const filter = audio.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = (crouch ? 240 : sprint ? 420 : 340) * (side ? 1.06 : 0.94);
+        const g = audio.createGain();
+        const peak = crouch ? 0.028 : sprint ? 0.085 : 0.055;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(peak, t + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        src.connect(filter).connect(g).connect(audio.destination);
+        src.start(t);
+        src.stop(t + dur + 0.01);
+      },
+      takeoff() {
+        const audio = ready();
+        if (!audio) return;
+        const t = audio.currentTime;
+        const osc = audio.createOscillator();
+        const g = audio.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(135, t);
+        osc.frequency.exponentialRampToValueAtTime(240, t + 0.065);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.042, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+        osc.connect(g).connect(audio.destination);
+        osc.start(t);
+        osc.stop(t + 0.075);
+      },
+      land(impact) {
+        const audio = ready();
+        if (!audio) return;
+        const t = audio.currentTime;
+        const amp = 0.045 + 0.095 * clamp(impact, 0, 1);
+        const osc = audio.createOscillator();
+        const og = audio.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(105, t);
+        osc.frequency.exponentialRampToValueAtTime(42, t + 0.09);
+        og.gain.setValueAtTime(0.0001, t);
+        og.gain.exponentialRampToValueAtTime(amp, t + 0.009);
+        og.gain.exponentialRampToValueAtTime(0.0001, t + 0.095);
+        osc.connect(og).connect(audio.destination);
+        osc.start(t);
+        osc.stop(t + 0.1);
+        const src = audio.createBufferSource();
+        src.buffer = noise;
+        const lp = audio.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 260 + 180 * impact;
+        const ng = audio.createGain();
+        ng.gain.setValueAtTime(0.0001, t);
+        ng.gain.exponentialRampToValueAtTime(amp * 0.65, t + 0.008);
+        ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+        src.connect(lp).connect(ng).connect(audio.destination);
+        src.start(t);
+        src.stop(t + 0.085);
+      },
+    };
+  })();
   let clock = 0,
     cheerTime = -1,
     seat = null,
@@ -491,6 +673,8 @@
   function occupy(other, seatView = false) {
     releaseInputs();
     motion.reset();
+    camRoll = landPitch = landPitchVel = speedFov = landSquash = brakePulse = 0;
+    lastVelX = lastVelZ = followStepOffset = bodyStepOffset = 0;
     jumpTime = -1;
     jumpHeight = 0;
     seat = other;
@@ -499,6 +683,7 @@
     crouchWanted = false;
     yaw = aimYaw = seat.yaw;
     pos.copy(layout.anchor(seat, seatHipOffset));
+    bodyGround = floorHeight(pos.x, pos.y);
     panYaw = panPitch = 0;
     if (seatView) changeCamera('first');
     if (view === 'neighbor') setObserver(seat);
@@ -565,6 +750,8 @@
     lookGoal = new THREE.Vector3(),
     look = new THREE.Vector3();
   let firstGround = 0, firstStepOffset = 0, firstEyeHeight = 0;
+  let followGround = 0, followStepOffset = 0;
+  let bodyGround = 0, bodyStepOffset = 0;
   const cameraButtons = [...document.querySelectorAll('[data-camera]')];
   const followButton = cameraButtons.find((b) => b.dataset.camera === 'follow');
   function setObserver(focus) {
@@ -609,6 +796,7 @@
       avatar.getCameraEyeLocal(eyeLocal);
       if (phase === 'sit') eyeLocal.y = avatar.seatedEyeHeight;
       const heightBlend = ease(18, dt);
+      const stepBlend = ease(12, dt);
       firstEyeHeight = snap ? eyeLocal.y : lerp(firstEyeHeight, eyeLocal.y, heightBlend);
       const ground = floorHeight(pos.x, pos.y);
       const rise = ground - firstGround;
@@ -616,7 +804,7 @@
       // the movement physics, which also supplies the full height of a jump.
       if (snap) firstStepOffset = 0;
       else if (phase === 'free' && jumpTime < 0 && rise > .035) firstStepOffset -= rise;
-      firstStepOffset *= 1 - heightBlend;
+      firstStepOffset *= 1 - stepBlend;
       firstGround = ground;
       // Looking down leans the viewpoint past the projecting mouth rim. From
       // here the outside of the shell, knee joints and shoes are in one frustum.
@@ -640,10 +828,12 @@
         }
       }
       goal.y = Math.max(goal.y, lensFloor + 2 * camera.near);
+      const pitchFx = phase === 'free' && Math.abs(firstPitch) < 1.25 && binoZoom < 0.15 ? clamp(landPitch, -0.06, 0.04) : 0;
+      const effPitch = firstPitch + pitchFx;
       lookGoal.set(
-        goal.x + Math.sin(firstYaw + keyboardGlance) * Math.cos(firstPitch),
-        goal.y + Math.sin(firstPitch),
-        goal.z + Math.cos(firstYaw + keyboardGlance) * Math.cos(firstPitch),
+        goal.x + Math.sin(firstYaw + keyboardGlance) * Math.cos(effPitch),
+        goal.y + Math.sin(effPitch),
+        goal.z + Math.cos(firstYaw + keyboardGlance) * Math.cos(effPitch),
       );
       camHeading = firstYaw + Math.PI;
     } else if (seatEye) {
@@ -653,9 +843,15 @@
       camHeading = Math.atan2(goal.x - lookGoal.x, goal.z - lookGoal.z);
     } else if (view === 'follow') {
       avatar.getEyeLocal(eyeLocal);
+      const fGround = floorHeight(pos.x, pos.y);
+      const fRise = fGround - followGround;
+      if (snap) followStepOffset = 0;
+      else if (phase === 'free' && jumpTime < 0 && fRise > .035) followStepOffset -= fRise;
+      followStepOffset *= 1 - ease(12, dt);
+      followGround = fGround;
       const distance = radius * spectatorScale * (narrow ? 1.2 : 1),
         flat = Math.cos(elevation) * distance;
-      lookGoal.set(pos.x, floorHeight(pos.x, pos.y) + jumpHeight + eyeLocal.y - .18*spectatorScale, pos.y);
+      lookGoal.set(pos.x, fGround + followStepOffset + jumpHeight + eyeLocal.y - .18*spectatorScale, pos.y);
       goal.set(
         pos.x + Math.sin(orbit) * flat,
         lookGoal.y + Math.sin(elevation) * distance,
@@ -704,7 +900,7 @@
     // Each seat uses the same viewing angle: the front row naturally sees a larger picture.
     const baseFov = firstPerson ? 79 : seatEye ? 73 : view === 'wide' ? (narrow ? 85 : 65) : view === 'neighbor' ? 88 : 45;
     const canZoom = firstPerson || seatEye;
-    const wantedFov = canZoom ? lerp(baseFov, 21, binoZoom) : baseFov;
+    const wantedFov = canZoom ? lerp(baseFov + speedFov, 21, binoZoom) : baseFov + (view === 'follow' ? speedFov : 0);
     if (Math.abs(wantedFov - camera.fov) > 0.02) {
       camera.fov = snap ? wantedFov : lerp(camera.fov, wantedFov, ease(13, dt));
       camera.updateProjectionMatrix();
@@ -722,15 +918,18 @@
       // Fit the printed face within the viewport, including narrow phone screens.
       const inspectScale = Math.min(halfWidth * 1.48 / .216, halfHeight * 1.18 / .096);
       eyeTicket.scale.setScalar(lerp(propScale, inspectScale, inspectBlend));
-      eyeTicket.position.x = lerp(halfWidth * .91 - .13 * propScale, 0, inspectBlend);
+      eyeTicket.position.x = lerp(halfWidth * .91 - .13 * propScale, 0, inspectBlend) - camRoll * 0.12 * (1 - inspectBlend);
       const handDrop = stage.classList.contains('locked') ? .64 : (narrow ? .3 : .4);
-      eyeTicket.position.y = lerp(-halfHeight * handDrop + .012 * propScale, -.015 * halfHeight, inspectBlend);
+      eyeTicket.position.y = lerp(-halfHeight * handDrop + .012 * propScale, -.015 * halfHeight, inspectBlend) + landPitch * 0.06 * (1 - inspectBlend);
       eyeTicket.rotation.set(lerp(-.20,-.025,inspectBlend),lerp(-.18,0,inspectBlend),lerp(-.12,-.015,inspectBlend));
     } else {
       inspectBlend = 0;
     }
     camera.lookAt(look);
-    if (!firstPerson && (view !== 'follow' || seatEye)) {
+    if (firstPerson && Math.abs(camRoll) > 1e-5) {
+      camera.rotation.reorder('YXZ');
+      camera.rotation.z += camRoll;
+    } else if (!firstPerson && (view !== 'follow' || seatEye)) {
       camera.rotation.reorder('YXZ');
       camera.rotation.y += panYaw + (seatEye ? keyboardGlance : 0);
       camera.rotation.x = clamp(camera.rotation.x + panPitch, -1.43, 1.43);
@@ -806,6 +1005,8 @@
     const spawn = self.state;
     releaseInputs();
     motion.reset();
+    camRoll = landPitch = landPitchVel = speedFov = landSquash = brakePulse = 0;
+    lastVelX = lastVelZ = followStepOffset = bodyStepOffset = 0;
     seat = null;
     phase = 'free';
     crouchWanted = false;
@@ -823,6 +1024,8 @@
       Math.hypot(assigned.x - pos.x, assigned.z - pos.y));
     keyboardGlance = headTurn = panPitch = panYaw = 0;
     ticketAction = 'idle';
+    followGround = floorHeight(pos.x, pos.y);
+    bodyGround = followGround;
     updateCamera(0, true);
     updateHud(0);
   }
@@ -852,6 +1055,7 @@
     if (design) {
       avatar.setPropDesign(design);
       room.setPropDesign(design);
+      for (const view of fpPropCache.values()) view.setDesign?.(design);
     }
   }
   window.addEventListener('cinemapropdesignchange', syncPropDesign);
@@ -1014,12 +1218,18 @@
   });
   function playKeyCode(e) {
     if (e.code === 'ControlRight') return 'ControlLeft';
+    // When Windows IME switches on Ctrl+Space without full keyboard lock, Chrome/Edge emits Process/229 on keydown.
+    if ((e.key === 'Process' || e.keyCode === 229) && crouchWanted &&
+        (e.ctrlKey || active('ControlLeft')) && (!e.code || e.code === 'Space' || e.code === 'Unidentified')) {
+      return keyFor('jump');
+    }
     return e.code || (e.key === ' ' || e.keyCode === 32 ? 'Space' : '');
   }
   function crouchJumpChord(e, code) {
     return !focused && phase === 'free' && crouchWanted && code === keyFor('jump') &&
       (actionHeld('crouch') || (keyFor('crouch') === 'ControlLeft' && e.ctrlKey));
   }
+  let imeCrouchTipShown = false;
   window.addEventListener('keyup', (e) => {
     const code = playKeyCode(e);
     // Input methods can consume the press and still deliver the physical release.
@@ -1027,6 +1237,10 @@
         !document.querySelector('dialog[open]') && !e.target.closest?.('input, select, textarea, [contenteditable="true"]')) {
       e.preventDefault();
       jump();
+      if (!imeCrouchTipShown && document.fullscreenElement !== stage) {
+        imeCrouchTipShown = true;
+        notifyMode('提示：窗口模式下 Ctrl+空格易被系统输入法拦截导致起跳慢半拍，全屏游玩或切英文输入法可消除延迟。');
+      }
     }
     keys.delete(e.code || code);
     if (code === keyFor('crouch') && !actionHeld('crouch')) crouchWanted = false;
@@ -1118,7 +1332,14 @@
     postFx.setEnabled(atmosphereMode === 'cinematic' && visuals.material !== 'low');
     resize();
   });
-  document.querySelector('#jump')?.addEventListener('click', jump);
+  const jumpButton = document.querySelector('#jump');
+  jumpButton?.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    jump();
+  });
+  jumpButton?.addEventListener('click', (e) => {
+    if (e.detail === 0) jump();
+  });
   const immersiveButton = document.querySelector('#immersive');
   const modeNotice = document.querySelector('#mode-notice');
   let wasLocked = false,
@@ -1144,10 +1365,14 @@
       : '全屏游玩';
     const mouseReleased = wasLocked && !locked;
     const screenReleased = wasFullscreen && !fullscreen;
-    if (locked && fullscreen && !(wasLocked && wasFullscreen)) {
-      // Request only the jump key, leaving browser escape and navigation shortcuts available.
-      navigator.keyboard?.lock?.([keyFor('jump')]).catch(() => {});
-    } else if (mouseReleased || screenReleased) navigator.keyboard?.unlock?.();
+    if (fullscreen && !wasFullscreen) {
+      // Lock gameplay chord & hotbar keys in fullscreen (leaving Escape unlocked to exit cleanly).
+      navigator.keyboard?.lock?.([
+        keyFor('jump'), keyFor('crouch'),
+        'ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight',
+        'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'
+      ]).catch(() => {});
+    } else if (screenReleased) navigator.keyboard?.unlock?.();
     wasLocked = locked;
     wasFullscreen = fullscreen;
     if (mouseReleased || screenReleased) {
@@ -1309,19 +1534,30 @@
     }
     if (walking && (phase === 'sit' || phase === 'lower')) phase = 'rise';
     const oldYaw = yaw;
-    let speed = 0;
+    let speed = 0, grounded = true;
     if (phase === 'free') {
       const n = Math.hypot(h, v) || 1;
       h /= n;
       v /= n;
       const dx = h * Math.cos(camHeading) - v * Math.sin(camHeading);
       const dz = -h * Math.sin(camHeading) - v * Math.cos(camHeading);
-      const state = motion.advance(dt, {x:dx, z:dz, crouch:crouchWanted, sprint:actionHeld('sprint')}, moveFree);
+      const state = motion.advance(dt, {x:dx, z:dz, crouch:crouchWanted, sprint:actionHeld('sprint'), jumpHeld:actionHeld('jump')}, moveFree);
       speed = state.speed;
+      grounded = state.grounded;
+      lastVelX = state.vx;
+      lastVelZ = state.vz;
       jumpTime = state.jump;
       // The camera and network pose both use feet height above the auditorium floor.
       jumpHeight = state.height + (layout.surfaceHeight(pos.x, pos.y) - floorHeight(pos.x, pos.y));
       crouch = state.crouch;
+      if (state.tookOff) {
+        moveAudio.takeoff();
+      }
+      if (state.landing > 0.05) {
+        moveAudio.land(state.landing);
+        landSquash = Math.max(landSquash, state.landing);
+        if (feelEnabled()) landPitchVel -= state.landing * 0.24;
+      }
       if (view === 'first') {
         // Eyes can lead a glance; once it exceeds a comfortable neck angle the torso follows.
         const glance = shortest(yaw, firstYaw);
@@ -1330,6 +1566,8 @@
       yaw += shortest(yaw, aimYaw) * ease(walking ? 13 : 20, dt);
     } else {
       motion.reset();
+      camRoll = landPitch = landPitchVel = speedFov = landSquash = brakePulse = 0;
+      lastVelX = lastVelZ = followStepOffset = bodyStepOffset = 0;
       crouch = jumpHeight = 0;
       jumpTime = -1;
       if (phase === 'lower') sitBlend = Math.min(1, sitBlend + dt / sitSeconds);
@@ -1348,6 +1586,12 @@
         room.claim(null);
       }
     }
+    landPitchVel += (-280 * landPitch - 32 * landPitchVel) * dt;
+    landPitch += landPitchVel * dt;
+    if (Math.abs(landPitch) < 1e-4 && Math.abs(landPitchVel) < 1e-3) {
+      landPitch = landPitchVel = 0;
+    }
+    landSquash = lerp(landSquash, 0, ease(10, dt));
     const turnVelocity = shortest(oldYaw, yaw) / dt;
     turn = lerp(turn, clamp(turnVelocity / 3.6, -1, 1), ease(14, dt));
     headTurn = lerp(
@@ -1357,11 +1601,37 @@
       ease(12, dt),
     );
     const gaitSpeed=speed/spectatorScale;
-    stride += dt * (gaitSpeed * 7.4 + Math.abs(turnVelocity) * 1.8);
-    stopPulse = lerp(stopPulse, clamp((previousSpeed - speed) * 3, 0, 1), ease(12, dt));
+    const airStrideScale = jumpTime >= 0 ? 0.22 : 1;
+    stride += dt * (gaitSpeed * 4.08 * airStrideScale + Math.abs(turnVelocity) * 1.08);
+    if (phase === 'free' && grounded && speed > 0.35 * spectatorScale) {
+      const currentStep = Math.floor(stride / Math.PI);
+      if (currentStep !== lastStrideStep) {
+        lastStrideStep = currentStep;
+        moveAudio.footstep({ sprint: actionHeld('sprint') && !crouchWanted, crouch: crouchWanted, side: currentStep & 1 });
+      }
+    }
+    brakePulse = lerp(brakePulse, clamp((previousSpeed - speed) * 2.5, 0, 1), ease(12, dt));
+    stopPulse = clamp(brakePulse + landSquash * 0.7, 0, 1);
+    const latSpeed = lastVelX * (-Math.cos(firstYaw)) + lastVelZ * Math.sin(firstYaw);
+    const targetRoll = (feelEnabled() && phase === 'free' && view === 'first' && binoZoom < 0.15)
+      ? clamp(-latSpeed / (5.45 * spectatorScale) * 0.008, -0.009, 0.009) : 0;
+    camRoll = lerp(camRoll, targetRoll, ease(8, dt));
+    const excessSpeed = Math.max(0, gaitSpeed - 3.45);
+    const targetFovBoost = (feelEnabled() && phase === 'free' && (view === 'first' || view === 'follow'))
+      ? clamp(excessSpeed / 2.6, 0, 1.35) * (view === 'first' ? 4.2 : 3.0) : 0;
+    speedFov = lerp(speedFov, targetFovBoost, ease(9, dt));
     previousSpeed = speed;
     const ground = floorHeight(pos.x, pos.y);
-    avatar.root.position.set(pos.x, ground + jumpHeight, pos.y);
+    const bodyRise = ground - bodyGround;
+    if (phase === 'free' && jumpTime < 0 && Math.abs(bodyRise) > 0.035 && Math.abs(bodyRise) < 0.25) {
+      bodyStepOffset -= bodyRise;
+    } else if (phase !== 'free') {
+      bodyStepOffset = 0;
+    }
+    bodyStepOffset *= 1 - ease(12, dt);
+    if (Math.abs(bodyStepOffset) < 1e-4) bodyStepOffset = 0;
+    bodyGround = ground;
+    avatar.root.position.set(pos.x, ground + bodyStepOffset + jumpHeight, pos.y);
     avatar.root.rotation.y = yaw;
     camera.getWorldDirection(gazeDirection);
     const sightYaw = view === 'first' ? firstYaw + keyboardGlance : Math.atan2(gazeDirection.x, gazeDirection.z);
@@ -1397,6 +1667,10 @@
       };
     avatar.pose(pose, dt);
     updateCamera(dt);
+    const fpPropActive = (inFirstPerson || ticketAction === 'inspect') && !focused &&
+      (item === 'flashlight' || item === 'lightboard' || item === 'artboard' || item === 'binoculars') &&
+      ticketAction !== 'inspect';
+    updateFirstPersonProp(dt, fpPropActive, item, pose.raised);
     ear.yaw = view === 'first' ? firstYaw + keyboardGlance : view === 'follow' && phase === 'sit'
         ? Math.atan2(screen.position.x - pos.x, screen.position.z - pos.y) + panYaw + keyboardGlance : yaw + headTurn;
     avatar.getEyeLocal(eyeLocal).applyAxisAngle(THREE.Object3D.DEFAULT_UP,yaw).add(avatar.root.position);

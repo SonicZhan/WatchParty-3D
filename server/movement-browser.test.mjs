@@ -116,19 +116,36 @@ test('browser cinema movement keyboard and pointer input', {timeout:90000},async
   await step(180);
   await run(()=>document.getElementById('cheer').focus({focusVisible:true}));
   await key('Space',' ',true,2);await key('Space',' ',false,2);
-  let apex=await step(51);
-  assert.ok(apex.crouch>.99 && apex.jumpHeight>.78,'held Ctrl + Space must jump even after a HUD button took focus');
-  assert.ok((await step(75)).crouch>.99);
+  let apex=await step(46);
+  assert.ok(apex.crouch>.99 && apex.jumpHeight>1.05,'held Ctrl + Space must jump +10% higher even after a HUD button took focus');
+  assert.ok((await step(70)).crouch>.99);
   await run(()=>document.getElementById('game').focus());
-  // Some desktop input methods consume the chord's keydown but deliver its keyup.
+  // IME interception during crouch-jump: Process/229 on keydown jumps immediately without waiting for keyup!
+  await call('Input.dispatchKeyEvent',{type:'rawKeyDown',code:'',key:'Process',windowsVirtualKeyCode:229,modifiers:2});
+  const immediateJump=await step(22);
+  assert.ok(immediateJump.jumpTime>=0 && immediateJump.jumpHeight>.55,'Process/229 Ctrl+Space chord must jump immediately on keydown');
   await key('Space',' ',false,2);
-  assert.ok((await step(51)).jumpHeight>.78,'release of a filtered crouch-jump chord');
-  await step(75);
+  await step(85);
+  // Hotbar slots 1/2/3 switch cleanly while moving (W+Shift, ArrowUp, or Ctrl).
+  const activeSlot=()=>run(()=>document.querySelector('#ticket-hotbar .item-slot-selected')?.dataset.slot);
+  await key('KeyW','w',true);await key('ShiftLeft','Shift',true,8);
+  await key('Digit1','1',true,8);await key('Digit1','1',false,8);
+  assert.equal(await activeSlot(),'0','Shift+Digit1 switches to slot 1 while sprinting');
+  await key('Digit2','2',true,8);await key('Digit2','2',false,8);
+  assert.equal(await activeSlot(),'1','Shift+Digit2 switches to slot 2 while sprinting');
+  await key('ShiftLeft','Shift',false);await key('KeyW','w',false);
+  await key('ArrowUp','ArrowUp',true);
+  await key('Digit3','3',true);await key('Digit3','3',false);
+  assert.equal(await activeSlot(),'2','Digit3 switches to slot 3 while holding ArrowUp');
+  await key('ArrowUp','ArrowUp',false);
+  await key('Digit1','1',true,2);await key('Digit1','1',false,2);
+  assert.equal(await activeSlot(),'0','Ctrl+Digit1 switches to slot 1 while crouching');
   await key('ControlLeft','Control',false);
   await step(60);
   // Test raw mouse deltas with actual keyboard events, starting in the seat-row aisle.
   await call('Runtime.evaluate',{expression:"document.querySelector('#game').requestPointerLock()",awaitPromise:true,userGesture:true});
   assert.ok(await run(()=>document.pointerLockElement===document.querySelector('#game')));
+  await key('Digit9','9',true);await key('Digit9','9',false);
   const mouse = (type, button, buttons) => call('Input.dispatchMouseEvent',{type,button,buttons,x:220,y:180,clickCount:1});
   await mouse('mousePressed','right',2);
   assert.equal((await step(1)).ticketAction,'show');
@@ -191,9 +208,9 @@ test('browser cinema movement keyboard and pointer input', {timeout:90000},async
     await key('Space', ' ', false);
   };
   await takeOff();
-  const aboveTread = await step(20);
+  const aboveTread = await step(18);
   assert.ok(aboveTread.y > chair.baseY + .35, JSON.stringify(aboveTread));
-  const cushion = await holdKey('KeyS', 's', 64);
+  const cushion = await holdKey('KeyS', 's', 42);
   assert.ok(cushion.jumpTime < 0 && Math.abs(cushion.y - chair.baseY - .454) < .025,
     JSON.stringify({chair, cushion, depth: depthFromChair(cushion)}));
   const settled = await step(120);
@@ -202,7 +219,14 @@ test('browser cinema movement keyboard and pointer input', {timeout:90000},async
   await takeOff();
   const aboveBack = await step(25);
   assert.ok(aboveBack.y > chair.baseY + .887, JSON.stringify(aboveBack));
-  const back = await holdKey('KeyS', 's', 48);
+  await key('KeyS', 's', true);
+  let back = await step(1);
+  for (let i = 0; i < 68; i++) {
+    back = await step(1);
+    if (back.jumpTime < 0 && Math.abs(back.y - chair.baseY - .887) < .035) break;
+  }
+  await key('KeyS', 's', false);
+  if (back.jumpTime >= 0) back = await step(40);
   assert.ok(back.jumpTime < 0 && Math.abs(back.y - chair.baseY - .887) < .035,
     JSON.stringify({back, depth: depthFromChair(back)}));
   await key('KeyS', 's', true);

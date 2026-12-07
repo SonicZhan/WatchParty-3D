@@ -124,13 +124,14 @@ export async function runSetupServer({
         await mkdir(dataDir, { recursive: true, mode: 0o700 });
         const salt = (await import('node:crypto')).randomBytes(16).toString('hex');
         const hash = (await derive(roomPassword, salt, 32)).toString('hex');
+        const persistPublicOrigin = publicOrigin && !publicOrigin.endsWith('.trycloudflare.com') ? publicOrigin : null;
         const roomPayload = {
           version: 1,
           id: roomId,
           salt,
           hash,
           capacity: capNum,
-          ...(publicOrigin ? { publicOrigin } : {}),
+          ...(persistPublicOrigin ? { publicOrigin: persistPublicOrigin } : {}),
         };
         await atomicWrite(path.join(dataDir, 'room.json'), JSON.stringify(roomPayload), 0o600);
         await atomicWrite(path.join(dataDir, 'admin-password'), adminPassword + '\n', 0o600);

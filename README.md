@@ -89,11 +89,11 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with **zero fron
 ### 方式一：Windows 绿色一键免安装版（最简单 / Portable Bundle）
 
 无需安装 Node.js 或 Docker，开箱即用：
-1. 前往本仓库右侧 [**Releases**](https://github.com/SonicZhan/WatchParty-3D/releases) 页面下载最新的 **`WatchParty-3D-*-win-x64.zip`**（Linux 桌面/服务器可下载 `linux-x64.tar.gz`）。
-2. 解压后双击 **`启动观赛影厅.bat`**。
-3. 浏览器将自动打开网页配置向导 **`/setup`**，填写房间号、房间密码与管理员密码即可直接开房，配置持久化在 `data/` 目录。
-
-> 提示：浏览器安全策略要求 `localhost` 或 `HTTPS` 才允许开启麦克风。如需免域名邀请外网朋友开麦联机，可另开终端运行 `cloudflared tunnel --url http://127.0.0.1:41732`。
+1. 前往本仓库右侧 [**Releases**](https://github.com/SonicZhan/WatchParty-3D/releases) 页面下载最新的 **`WatchParty-3D-*-win-x64.zip`**（压缩包轻量不含穿透工具；Linux 用户可下载 `linux-x64.tar.gz`）。
+2. 解压后双击 **`启动观赛影厅.bat`**，在终端选择开房模式：
+   - **输入 `1`（推荐 · 免费公网一键开房）**：首次运行会自动从国内镜像加速下载 `cloudflared` 到 `runtime/` 目录（实时显示进度条），并以 `HTTP/2 + IPv4` 国内优化线路自动开启 HTTPS 临时穿透域名——**无需域名、无需公网 IP，异地朋友直接打开链接即可开麦观赛**；
+   - **输入 `2`（公网 IP / 自有域名）**：适合已配置路由器端口转发或 HTTPS 反代的用户（注：浏览器在纯 HTTP 公网 IP 下无法开启麦克风）。
+3. 首次启动自动打开网页向导 **`/setup`**，填写房间号、密码与管理员口令即可开房；内置国内高可用多节点 STUN（小米/QQ/B站/Cloudflare），海外部署时国内好友语音也能高概率 P2P 直连。
 
 ### 方式二：Linux 服务器一行命令部署（支持自动 HTTPS / One-Line Installer）
 

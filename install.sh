@@ -63,7 +63,7 @@ services:
       ROOM_PORT: "41732"
       ROOM_DATA_DIR: /state
       ROOM_PUBLIC_URL: "https://${DOMAIN}"
-      ROOM_ICE_SERVERS: '[{"urls":"stun:stun.l.google.com:19302"}]'
+      ROOM_ICE_SERVERS: '[{"urls":["stun:stun.miwifi.com:3478","stun:stun.qq.com:3478","stun:stun.chat.bilibili.com:3478","stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}]'
     expose:
       - "41732"
     volumes:
@@ -98,7 +98,7 @@ services:
       ROOM_HOST: "0.0.0.0"
       ROOM_PORT: "41732"
       ROOM_DATA_DIR: /state
-      ROOM_ICE_SERVERS: '[{"urls":"stun:stun.l.google.com:19302"}]'
+      ROOM_ICE_SERVERS: '[{"urls":["stun:stun.miwifi.com:3478","stun:stun.qq.com:3478","stun:stun.chat.bilibili.com:3478","stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}]'
     ports:
       - "${PORT}:41732"
     volumes:

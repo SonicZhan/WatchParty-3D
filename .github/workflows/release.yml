@@ -31,6 +31,7 @@ jobs:
             server/room.test.mjs \
             server/room-admin.test.mjs \
             server/setup-wizard.test.mjs \
+            server/tunnel.test.mjs \
             server/voice-spatial.test.mjs \
             server/huya-danmu.test.mjs \
             server/seat-sight.test.mjs \

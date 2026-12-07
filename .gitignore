@@ -4,6 +4,7 @@ server/node_modules/
 server/.local/
 server/state/
 server/data/
+runtime/
 *.env
 .env
 *.log

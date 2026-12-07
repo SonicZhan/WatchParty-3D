@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { isIP } from 'node:net';
 import vm from 'node:vm';
+import { once } from 'node:events';
 import { createReadStream, readFileSync } from 'node:fs';
 import { readFile, mkdir, link, unlink, writeFile, stat, rename } from 'node:fs/promises';
 import { createHmac, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
@@ -16,6 +17,7 @@ import { createHuyaProgrammeResolver } from './huya-live.mjs';
 import { createRoomAdmin } from './room-admin.mjs';
 import { createHuyaDanmu } from './huya-danmu.mjs';
 import { resolveBiliAdvent, createBiliDanmu } from './bili-advent.mjs';
+import { runSetupServer } from './room-setup.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const commentaryPort = Number(process.env.COMMENTARY_PORT || 41733);
@@ -42,15 +44,30 @@ const resolveHuyaProgramme = createHuyaProgrammeResolver(fetch, Date.now, {
   readManualSource: () => readFile(path.join(dataDir, 'huya-live-url'), 'utf8'),
 });
 const configFile = path.join(dataDir, 'room.json');
-const envCapacity = process.env.ROOM_CAPACITY === undefined ? 12 : Number(process.env.ROOM_CAPACITY);
+const rawEnvCapacity = process.env.ROOM_CAPACITY;
+const hasEnvCapacity = rawEnvCapacity !== undefined && rawEnvCapacity !== '';
+const envCapacity = hasEnvCapacity ? Number(rawEnvCapacity) : 12;
 if (!Number.isInteger(envCapacity) || envCapacity < 1 || envCapacity > 50) throw Error('Invalid ROOM_CAPACITY');
 let capacity = envCapacity;
 const host = process.env.ROOM_HOST || '127.0.0.1';
 if (!isIP(host) && host !== 'localhost') throw Error('Invalid ROOM_HOST');
 const port = Number(process.env.ROOM_PORT || 41732);
-const publicOrigin = process.env.ROOM_PUBLIC_URL ? new URL(process.env.ROOM_PUBLIC_URL).origin : null;
+let publicOrigin = process.env.ROOM_PUBLIC_URL ? new URL(process.env.ROOM_PUBLIC_URL).origin : null;
 if (publicOrigin && !publicOrigin.startsWith('https://')) throw Error('ROOM_PUBLIC_URL requires HTTPS');
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid ROOM_PORT');
+
+const hasConfigFile = await stat(configFile).then(() => true, () => false);
+if (process.env.ROOM_SETUP_MODE === '1' && !hasConfigFile &&
+    process.argv[2] !== '--set-show' && !process.argv.includes('--show-login')) {
+  await runSetupServer({
+    host,
+    port,
+    dataDir,
+    root,
+    defaultPublicOrigin: publicOrigin,
+    defaultCapacity: envCapacity,
+  });
+}
 
 async function roomConfig() {
   try { return JSON.parse(await readFile(configFile, 'utf8')); }
@@ -74,6 +91,12 @@ async function roomConfig() {
   return JSON.parse(await readFile(configFile, 'utf8'));
 }
 const config = await roomConfig();
+if (!hasEnvCapacity && Number.isInteger(config.capacity) && config.capacity >= 1 && config.capacity <= 50) {
+  capacity = config.capacity;
+}
+if (!publicOrigin && typeof config.publicOrigin === 'string' && config.publicOrigin.startsWith('https://')) {
+  publicOrigin = config.publicOrigin;
+}
 const roomPath = '/r/' + config.id + '/';
 const showFile = path.join(dataDir, 'show.json');
 const defaultShow = {showName:'电竞赛事直播', showNumber:'001'};
@@ -133,11 +156,20 @@ function session(req) {
 function originOK(req,required=false) {
   const origin=req.headers.origin;
   if (!origin) return !required;
-  return origin===publicOrigin || origin==='http://127.0.0.1:'+port || origin==='http://localhost:'+port;
+  if (origin===publicOrigin || origin==='http://127.0.0.1:'+port || origin==='http://localhost:'+port) return true;
+  if (host==='0.0.0.0' && !publicOrigin) {
+    try {
+      const parsed=new URL(origin);
+      return (parsed.protocol==='http:' || parsed.protocol==='https:') && parsed.host===req.headers.host;
+    } catch { return false; }
+  }
+  return false;
 }
 function hostOK(req) {
   const h=req.headers.host;
-  return h==='127.0.0.1:'+port || h==='localhost:'+port || (publicOrigin && h===new URL(publicOrigin).host);
+  if (!h || /[\s\p{Cc}\p{Cf}]/u.test(h)) return false;
+  if (h==='127.0.0.1:'+port || h==='localhost:'+port || (publicOrigin && h===new URL(publicOrigin).host)) return true;
+  return host==='0.0.0.0' && !publicOrigin;
 }
 const rememberName='cinema_remember_'+config.id;
 const rememberSeconds=180*86400;
@@ -323,6 +355,7 @@ const server = http.createServer(async(req,res)=>{
     }
     if(route.startsWith('/api/watch/'))return await watch.route(req,res,url);
     if(route.startsWith('/api/admin/'))return await admin.route(req,res,route);
+    if(req.method==='GET' && route==='/api/health') return reply(res,200,{ok:true,mode:'room'});
     if(req.method==='GET' && route==='/api/room') return reply(res,200,{roomId:config.id,capacity,count:members.size,channel:admin.channel,
       customStream:admin.customStream,authenticated:!!session(req),rememberedName:remembered(req),publicUrl:publicOrigin?publicOrigin+roomPath:null});
     if(req.method==='POST' && route==='/api/forget-login') {
@@ -385,7 +418,7 @@ const server = http.createServer(async(req,res)=>{
       return reply(res,200,{ok:true,roomId:config.id,name,hideIP});
     }
     if(req.method!=='GET' && req.method!=='HEAD') return reply(res,405,{error:'method_not_allowed'});
-    if(route===roomPath.slice(0,-1)) {res.writeHead(302,{Location:roomPath});return res.end();}
+    if(route===roomPath.slice(0,-1) || route==='/setup') {res.writeHead(302,{Location:roomPath});return res.end();}
     const name=route.startsWith(roomPath)?route.slice(roomPath.length):route.slice(1);
     const file=name||'index.html';
     if(!files.has(file) && file!=='assets/cinema/semibot.bin' &&

@@ -86,33 +86,41 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with **zero fron
 
 ## 快速启动 / Quick Start
 
-### 方式一：Docker 一键部署（推荐 / Docker Compose）
+### 方式一：Windows 绿色一键免安装版（最简单 / Portable Bundle）
 
-适合任何具备 Docker 环境的服务器或本机，无需手动配置 Node.js：
+无需安装 Node.js 或 Docker，开箱即用：
+1. 前往本仓库右侧 [**Releases**](https://github.com/SonicZhan/WatchParty-3D/releases) 页面下载最新的 **`WatchParty-3D-*-win-x64.zip`**（Linux 桌面/服务器可下载 `linux-x64.tar.gz`）。
+2. 解压后双击 **`启动观赛影厅.bat`**。
+3. 浏览器将自动打开网页配置向导 **`/setup`**，填写房间号、房间密码与管理员密码即可直接开房，配置持久化在 `data/` 目录。
+
+> 提示：浏览器安全策略要求 `localhost` 或 `HTTPS` 才允许开启麦克风。如需免域名邀请外网朋友开麦联机，可另开终端运行 `cloudflared tunnel --url http://127.0.0.1:41732`。
+
+### 方式二：Linux 服务器一行命令部署（支持自动 HTTPS / One-Line Installer）
+
+适合云服务器、VPS 或社团服务器部署，自动拉取 GHCR 预构建镜像、开启 `/setup` 网页向导，并可选自动挂载 **Caddy 免费 HTTPS 证书**：
 
 ```bash
-# 1. 复制并修改房间密码、管理员口令等环境变量
-cp .env.example .env
-
-# 2. 构建并后台启动（数据持久化在 ./data）
-docker compose up -d --build
+curl -fsSL https://raw.githubusercontent.com/SonicZhan/WatchParty-3D/main/install.sh | bash
 ```
 
-启动后访问 `http://127.0.0.1:41732/r/<你的ROOM_ID>/`（生产公网请在 Nginx / Caddy 等反向代理层配置 HTTPS，语音麦克风权限要求 HTTPS 或 `localhost`）。如需启用双路解说对齐工作服务，可追加 `--profile commentary`。
-
-### 方式二：Node.js 直接运行（无构建步骤）
-
-环境要求：**Node.js >= 22**。
+### 方式三：Docker Compose / 手动运行源码
 
 ```bash
-# 安装服务端依赖（零构建步骤）
+# Docker Compose（默认启用 /setup 网页向导，也可提前复制 .env.example 为 .env）
+docker compose up -d
+```
+
+或使用 **Node.js >= 22** 直接源码运行（零构建步骤）：
+
+```bash
+# 安装服务端依赖
 npm ci --prefix server --omit=dev --ignore-scripts
 
-# 启动本地房间服务（Windows PowerShell）
-powershell -File server/start-room.ps1
+# 启用网页向导并启动（推荐）
+ROOM_SETUP_MODE=1 node server/room.mjs
 
-# 或直接运行
-node server/room.mjs
+# 或 Windows PowerShell 一键启动
+powershell -File server/start-room.ps1
 ```
 
 更多服务端环境变量、房间管理与反代部署说明见 [server/README.md](server/README.md)。

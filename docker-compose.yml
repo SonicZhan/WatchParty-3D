@@ -1,5 +1,6 @@
 services:
   watchparty:
+    image: ghcr.io/soniczhan/watchparty-3d:latest
     build: .
     container_name: watchparty-3d
     restart: unless-stopped
@@ -7,13 +8,14 @@ services:
       - path: .env
         required: false
     environment:
+      ROOM_SETUP_MODE: ${ROOM_SETUP_MODE:-1}
       ROOM_HOST: ${ROOM_HOST:-0.0.0.0}
       ROOM_PORT: ${ROOM_PORT:-41732}
       ROOM_DATA_DIR: /state
-      ROOM_ID: ${ROOM_ID:-12345678}
-      ROOM_PASSWORD: ${ROOM_PASSWORD:-watchparty-demo-pass}
-      ROOM_ADMIN_PASSWORD: ${ROOM_ADMIN_PASSWORD:-watchparty-admin-pass}
-      ROOM_CAPACITY: ${ROOM_CAPACITY:-12}
+      ROOM_ID: ${ROOM_ID:-}
+      ROOM_PASSWORD: ${ROOM_PASSWORD:-}
+      ROOM_ADMIN_PASSWORD: ${ROOM_ADMIN_PASSWORD:-}
+      ROOM_CAPACITY: ${ROOM_CAPACITY:-}
       ROOM_PUBLIC_URL: ${ROOM_PUBLIC_URL:-}
       ROOM_TRUST_PROXY: ${ROOM_TRUST_PROXY:-0}
       ROOM_SESSION_SECONDS: ${ROOM_SESSION_SECONDS:-43200}

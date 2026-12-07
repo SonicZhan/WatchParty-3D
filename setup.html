@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="darkreader-lock" />
+  <title>WatchParty-3D · 首次开房向导</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      padding: 24px 16px;
+      background: radial-gradient(circle at 50% 0%, #161b22 0%, #0d1117 65%, #090c10 100%);
+      color: #f0f6fc;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    }
+    .card {
+      width: min(500px, 100%);
+      padding: 28px 26px 24px;
+      border: 1px solid #30363d;
+      border-radius: 12px;
+      background: #0d1117;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65);
+    }
+    .header { text-align: center; margin-bottom: 20px; }
+    .brand {
+      display: inline-grid;
+      place-items: center;
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: #161b22;
+      border: 1px solid #30363d;
+      margin-bottom: 10px;
+    }
+    h1 { margin: 0 0 4px; font-size: 21px; font-weight: 600; }
+    .sub { margin: 0; color: #8b949e; font-size: 13px; }
+    form { display: grid; gap: 14px; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 520px) { .row-2 { grid-template-columns: 1fr; } }
+    .field { display: grid; gap: 6px; }
+    label { font-size: 13px; font-weight: 500; color: #e6edf3; }
+    .input-group { display: flex; gap: 6px; }
+    input, select {
+      width: 100%;
+      min-width: 0;
+      padding: 8px 11px;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      background: #010409;
+      color: #f0f6fc;
+      font: inherit;
+      outline: none;
+    }
+    input:focus, select:focus {
+      border-color: #388bfd;
+      box-shadow: 0 0 0 3px rgba(56, 139, 253, 0.25);
+    }
+    .btn-mini {
+      flex: 0 0 auto;
+      padding: 0 10px;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      background: #21262d;
+      color: #c9d1d9;
+      font-size: 12.5px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-mini:hover { background: #30363d; color: #fff; }
+    .custom-box {
+      display: grid;
+      gap: 10px;
+      padding: 12px;
+      border: 1px dashed #30363d;
+      border-radius: 8px;
+      background: #161b22;
+    }
+    .custom-box[hidden], [hidden] { display: none !important; }
+    .hint {
+      margin: 0;
+      color: #8b949e;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .tip-box {
+      padding: 10px 12px;
+      border: 1px solid rgba(56, 139, 253, 0.35);
+      border-radius: 8px;
+      background: rgba(56, 139, 253, 0.08);
+      color: #c9d1d9;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+    .tip-box code {
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: #161b22;
+      color: #79c0ff;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+    }
+    .btn-primary {
+      width: 100%;
+      min-height: 40px;
+      padding: 9px 16px;
+      border: 1px solid rgba(240, 246, 252, 0.1);
+      border-radius: 6px;
+      background: #238636;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary:hover { background: #2ea043; }
+    .btn-primary:disabled { opacity: 0.6; cursor: wait; }
+    .error {
+      padding: 8px 10px;
+      border: 1px solid rgba(248, 81, 73, 0.45);
+      border-radius: 6px;
+      background: rgba(248, 81, 73, 0.12);
+      color: #ffa198;
+      font-size: 13px;
+    }
+    .done-panel { display: grid; gap: 14px; }
+    .summary {
+      display: grid;
+      gap: 8px;
+      padding: 14px;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      background: #161b22;
+      font-size: 13px;
+    }
+    .summary-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .summary-row strong { color: #8b949e; font-weight: 500; }
+    .summary-row code {
+      color: #f0f6fc;
+      background: #0d1117;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid #30363d;
+      word-break: break-all;
+    }
+    .done-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .btn-secondary {
+      min-height: 40px;
+      padding: 8px 14px;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      background: #21262d;
+      color: #e6edf3;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn-secondary:hover { background: #30363d; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="header">
+      <div class="brand" aria-hidden="true">
+        <svg viewBox="0 0 36 36" width="28" height="28" fill="none">
+          <rect x="6" y="8" width="24" height="15" rx="3" stroke="#f0f6fc" stroke-width="2" />
+          <path d="M15.5 12.8L21.5 15.5L15.5 18.2V12.8Z" fill="#f0f6fc" />
+          <path d="M12 27H24" stroke="#8b949e" stroke-width="2" stroke-linecap="round" />
+        </svg>
+      </div>
+      <h1>WatchParty-3D 开房向导</h1>
+      <p class="sub">只需 30 秒，填写后自动启动您的私人 3D 观赛影厅</p>
+    </div>
+
+    <form id="setup-form">
+      <div class="row-2">
+        <div class="field">
+          <label for="room-id">房间号（6–12 位数字）</label>
+          <div class="input-group">
+            <input id="room-id" required pattern="[0-9]{6,12}" maxlength="12" inputmode="numeric" />
+            <button type="button" class="btn-mini" id="gen-id">随机</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="capacity">人数上限（1–50）</label>
+          <input id="capacity" type="number" min="1" max="50" value="12" required />
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="room-password">房间入场密码（至少 8 位）</label>
+        <div class="input-group">
+          <input id="room-password" type="text" required minlength="8" maxlength="128" placeholder="朋友进房时需要输入此密码" autocomplete="off" />
+          <button type="button" class="btn-mini" id="gen-pass">随机生成</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="admin-password">管理员密码（至少 6 位，用于切台 / 禁麦 / 公告 / 踢人）</label>
+        <div class="input-group">
+          <input id="admin-password" type="text" required minlength="6" maxlength="128" placeholder="设置后可在「设置 → 房间管理」解锁控制" autocomplete="off" />
+          <button type="button" class="btn-mini" id="gen-admin">随机生成</button>
+        </div>
+      </div>
+
+      <div class="row-2">
+        <div class="field">
+          <label for="show-name">场次主题（印在电子门票上）</label>
+          <input id="show-name" maxlength="80" value="好友私人观赛厅" />
+        </div>
+        <div class="field">
+          <label for="channel">默认直播频道</label>
+          <select id="channel">
+            <option value="huya">虎牙 DANK1NG</option>
+            <option value="zh">B站赛事主台</option>
+            <option value="bili1883358196">B站 CS-advent</option>
+            <option value="en">PGL 英语</option>
+            <option value="custom">自定义直播源…</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="custom-box" class="custom-box" hidden>
+        <div class="field">
+          <label for="custom-type">自定义格式</label>
+          <select id="custom-type">
+            <option value="bili">B站直播间号</option>
+            <option value="hls">HLS (.m3u8)</option>
+            <option value="flv">FLV (.flv)</option>
+            <option value="iframe">HTTPS 网页嵌入 (iframe)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="custom-url">直播地址或 B 站房号</label>
+          <input id="custom-url" maxlength="2048" placeholder="输入 B 站房号或 https:// 流地址" />
+        </div>
+        <div class="field">
+          <label for="custom-label">频道名称（可选）</label>
+          <input id="custom-label" maxlength="40" placeholder="例如：好友推流直播" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="public-url">公网 HTTPS 地址（可选，本地/内网开房留空即可）</label>
+        <input id="public-url" type="url" placeholder="例如 https://watch.example.com" />
+        <p class="hint">浏览器要求 HTTPS 或 localhost 才允许开启麦克风。若想无域名让异地朋友开麦，可在终端运行：<code>cloudflared tunnel --url http://127.0.0.1:<span id="port-hint">41732</span></code></p>
+      </div>
+
+      <div id="error-box" class="error" role="alert" hidden></div>
+      <button id="submit-btn" type="submit" class="btn-primary">保存配置并开启影厅</button>
+    </form>
+
+    <section id="done-panel" class="done-panel" hidden>
+      <div class="tip-box">
+        影厅已完成初始化并正在启动！请将下方的<strong>网址与房间密码</strong>发给朋友（管理员密码自己保留即可）。
+      </div>
+      <div class="summary">
+        <div class="summary-row"><strong>影厅地址</strong><code id="done-url"></code></div>
+        <div class="summary-row"><strong>房间号</strong><code id="done-id"></code></div>
+        <div class="summary-row"><strong>房间密码</strong><code id="done-pass"></code></div>
+        <div class="summary-row"><strong>管理员密码</strong><code id="done-admin"></code></div>
+      </div>
+      <div class="done-actions">
+        <button type="button" id="copy-invite" class="btn-secondary">复制邀请信息</button>
+        <button type="button" id="enter-room" class="btn-primary">正在启动服务…</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    function randomDigits(len = 8) {
+      let s = String(1 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9));
+      while (s.length < len) s += String(crypto.getRandomValues(new Uint32Array(1))[0] % 10);
+      return s;
+    }
+    function randomPass(len = 12) {
+      const chars = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const buf = crypto.getRandomValues(new Uint32Array(len));
+      return Array.from(buf, v => chars[v % chars.length]).join('');
+    }
+    $('gen-id').onclick = () => { $('room-id').value = randomDigits(8); };
+    $('gen-pass').onclick = () => { $('room-password').value = randomPass(12); };
+    $('gen-admin').onclick = () => { $('admin-password').value = randomPass(12); };
+    $('channel').onchange = () => { $('custom-box').hidden = $('channel').value !== 'custom'; };
+
+    $('room-id').value = randomDigits(8);
+    $('room-password').value = randomPass(10);
+    $('admin-password').value = randomPass(12);
+
+    fetch('/api/setup/status', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (!data?.needsSetup) return;
+        if (data.suggestedRoomId) $('room-id').value = data.suggestedRoomId;
+        if (data.defaultCapacity) $('capacity').value = String(data.defaultCapacity);
+        if (data.port) $('port-hint').textContent = String(data.port);
+        if (data.publicUrl) $('public-url').value = data.publicUrl;
+      })
+      .catch(() => {});
+
+    let targetPath = '/';
+    $('setup-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const errBox = $('error-box');
+      errBox.hidden = true;
+      const submitBtn = $('submit-btn');
+      submitBtn.disabled = true;
+      const roomId = $('room-id').value.trim();
+      const roomPassword = $('room-password').value;
+      const adminPassword = $('admin-password').value;
+      const capacity = Number($('capacity').value);
+      const showName = $('show-name').value.trim();
+      const channel = $('channel').value;
+      const publicUrl = $('public-url').value.trim();
+      const payload = { roomId, roomPassword, adminPassword, capacity, showName, channel, publicUrl };
+      if (channel === 'custom') {
+        payload.customStream = {
+          type: $('custom-type').value,
+          url: $('custom-url').value.trim(),
+          label: $('custom-label').value.trim()
+        };
+      }
+      try {
+        const res = await fetch('/api/setup/complete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body.ok) {
+          throw new Error(body.message || body.error || '配置保存失败，请检查输入');
+        }
+        targetPath = body.roomPath || ('/r/' + roomId + '/');
+        const inviteUrl = (body.publicUrl ? body.publicUrl + targetPath : location.origin + targetPath);
+        $('done-url').textContent = inviteUrl;
+        $('done-id').textContent = roomId;
+        $('done-pass').textContent = roomPassword;
+        $('done-admin').textContent = adminPassword;
+        $('setup-form').hidden = true;
+        $('done-panel').hidden = false;
+
+        $('copy-invite').onclick = async () => {
+          const text = `WatchParty-3D 观赛影厅已开启！\n网址：${inviteUrl}\n房间密码：${roomPassword}`;
+          try {
+            await navigator.clipboard.writeText(text);
+            $('copy-invite').textContent = '已复制邀请';
+          } catch {}
+        };
+
+        const enterBtn = $('enter-room');
+        enterBtn.disabled = true;
+        enterBtn.onclick = () => { location.assign(targetPath); };
+        const deadline = Date.now() + 12000;
+        const poll = async () => {
+          try {
+            const check = await fetch('/api/room', { cache: 'no-store' });
+            if (check.ok) {
+              enterBtn.disabled = false;
+              enterBtn.textContent = '立即进入影厅';
+              return;
+            }
+          } catch {}
+          if (Date.now() < deadline) setTimeout(poll, 200);
+          else {
+            enterBtn.disabled = false;
+            enterBtn.textContent = '尝试进入影厅';
+          }
+        };
+        setTimeout(poll, 220);
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+        submitBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

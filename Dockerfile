@@ -15,6 +15,6 @@ VOLUME ["/state"]
 EXPOSE 41732
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:41732/api/room >/dev/null || exit 1
+  CMD wget -qO- http://127.0.0.1:41732/api/health >/dev/null || exit 1
 
 CMD ["node", "server/room.mjs"]

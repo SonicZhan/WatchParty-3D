@@ -25,6 +25,8 @@ jobs:
           for file in \
             server/room.mjs \
             server/room-admin.mjs \
+            server/room-setup.mjs \
+            server/launcher.mjs \
             server/watch-relay.mjs \
             server/huya-live.mjs \
             server/huya-danmu.mjs \
@@ -56,6 +58,7 @@ jobs:
             server/huya-live.test.mjs \
             server/room.test.mjs \
             server/room-admin.test.mjs \
+            server/setup-wizard.test.mjs \
             server/voice-spatial.test.mjs \
             server/huya-danmu.test.mjs \
             server/seat-sight.test.mjs \

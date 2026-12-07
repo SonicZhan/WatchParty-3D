@@ -68,7 +68,7 @@ export async function createRoomAdmin({
       customStream=validateCustomStream(parsed.customStream);
     }
   }
-  const secret=process.env.ROOM_ADMIN_PASSWORD ?? (await optionalFile(path.join(dataDir,'admin-password')))?.replace(/[\r\n]+$/u,'');
+  const secret=(process.env.ROOM_ADMIN_PASSWORD || null) ?? (await optionalFile(path.join(dataDir,'admin-password')))?.replace(/[\r\n]+$/u,'');
   const key=randomBytes(32);
   const digest=value=>createHmac('sha256',key).update(value).digest();
   const expected=secret ? digest(secret) : null;

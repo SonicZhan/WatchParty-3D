@@ -6,20 +6,6 @@
 
 ## [v1.2.2] - 2026-12-08
 
-### 修复 / Fixed
-- **修复手持门票左键查看动作异常与右上角出现多余手臂的问题**（`avatar.js`、`game.js`、`server/avatar-crouch.test.mjs`）：
-  - 在第一人称 / 入座视角下左键查看门票（`ticketInspect`）时，保持 3D 躯干右臂（`limbs[0]`）处于自然下垂状态，仅展示前景特写门票与贴图手掌，消除右上角出现第二只手的问题（右键递票展示 `ticketShow` 仍正常抬手）；
-  - 修复先执行 `avatar.pose` 后同步 `avatar.setFirstPerson` 导致的单帧手臂闪烁；
-  - 修复入座（`seatEye`）状态下左键查看门票触发视角跳转与 FOV 突变的异常，以及第三人称非首次切入第一人称查看门票时高度与 FOV 未即时对齐导致的镜头下坠/缩放跳变。
-- **修复 Linux `SIGTERM` 优雅退出遗漏 `/ws-host-screen` 连接导致 GitHub Actions 卡死的问题**（`server/room.mjs`、`server/screen-share.test.mjs`、`server/huya-danmu.mjs`、`server/bili-advent.mjs`、`.github/workflows/ci.yml`、`.github/workflows/release.yml`）：
-  - 在 `room.mjs` 的 `stop()` 中补全终止 `hostScreenWss.clients` 并关闭 `wss`/`hostScreenWss`，避免 `SIGTERM` 后子进程因存活的房主 WebSocket 连接无法退出；
-  - 修复 `huya-danmu.mjs` 与 `bili-advent.mjs` 在 `close()` 时先清除 `idle` 定时器后又触发 `drop()` 重建 15 秒未 `unref` 定时器的顺序问题；
-  - 为 `screen-share.test.mjs` 添加超后孤儿进程防护与 `SIGKILL` 兜底，并为 CI/Release 测试 Job 配置 `timeout-minutes: 15`。
-
----
-
-## [v1.2.1] - 2026-12-08
-
 ### 安全加固 / Security
 - **修复 `/setup` 后台与首次开房向导鉴权绕过风险**（`server/host-console.mjs`、`server/room-setup.mjs`、`server/room.mjs`、`server/launcher.mjs`、`setup.html`）：
   - 移除基于请求 `Host: 127.0.0.1` 与转发头的后台免密旁路；改为启动时生成一次性 `host-token`（落盘至 `data/host-token`，权限 `0600`）并通过 `/setup?token=...` 换发全站作用域 `HttpOnly; SameSite=Strict` 会话 Cookie；
@@ -40,6 +26,14 @@
   - 完善 `Secure` Cookie 判定（兼容可信 HTTPS 代理），并在登录重连时清理旧会话 Token、限制单组会话上限与清理过期记录。
 
 ### 修复与优化 / Fixed & Improved
+- **修复手持门票左键查看动作异常与右上角出现多余手臂的问题**（`avatar.js`、`game.js`、`server/avatar-crouch.test.mjs`）：
+  - 在第一人称 / 入座视角下左键查看门票（`ticketInspect`）时，保持 3D 躯干右臂（`limbs[0]`）处于自然下垂状态，仅展示前景特写门票与贴图手掌，消除右上角出现第二只手的问题（右键递票展示 `ticketShow` 仍正常抬手）；
+  - 修复先执行 `avatar.pose` 后同步 `avatar.setFirstPerson` 导致的单帧手臂闪烁；
+  - 修复入座（`seatEye`）状态下左键查看门票触发视角跳转与 FOV 突变的异常，以及第三人称非首次切入第一人称查看门票时高度与 FOV 未即时对齐导致的镜头下坠/缩放跳变。
+- **修复 Linux `SIGTERM` 优雅退出遗漏 `/ws-host-screen` 连接导致 GitHub Actions 卡死的问题**（`server/room.mjs`、`server/screen-share.test.mjs`、`server/huya-danmu.mjs`、`server/bili-advent.mjs`、`.github/workflows/ci.yml`、`.github/workflows/release.yml`）：
+  - 在 `room.mjs` 的 `stop()` 中补全终止 `hostScreenWss.clients` 并关闭 `wss`/`hostScreenWss`，避免 `SIGTERM` 后子进程因存活的房主 WebSocket 连接无法退出；
+  - 修复 `huya-danmu.mjs` 与 `bili-advent.mjs` 在 `close()` 时先清除 `idle` 定时器后又触发 `drop()` 重建 15 秒未 `unref` 定时器的顺序问题；
+  - 为 `screen-share.test.mjs` 添加超时后孤儿进程防护与 `SIGKILL` 兜底，并为 CI/Release 测试 Job 配置 `timeout-minutes: 15`。
 - **修复 `zh-official` 频道切台静默忽略与客户端并发竞态**（`room-client.js`、`setup.html`、`inventory.js`、`screen-share.js`、`voice.js`、`settings.js`、`gear-model.js`、`huya-source.js`）：
   - 将 `'zh-official'` 加入 `applyRoomChannel` 白名单，修复全房切至「B站官流 · 原声」后客户端不切台的问题；
   - 修复向导模式下请求 `/screen-share.js` 404 的问题；

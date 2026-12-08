@@ -31,11 +31,11 @@ if ! docker compose version >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ -t 0 && -z "$DOMAIN" ]]; then
-  read -r -p "安装目录 [默认 ${INSTALL_DIR}]: " INPUT_DIR || true
+if [[ -z "$DOMAIN" && -r /dev/tty && -w /dev/tty ]]; then
+  read -r -p "安装目录 [默认 ${INSTALL_DIR}]: " INPUT_DIR < /dev/tty || true
   [[ -n "${INPUT_DIR:-}" ]] && INSTALL_DIR="$INPUT_DIR"
 
-  read -r -p "公网域名（留空仅本机/HTTP访问；填入已解析域名可自动开启免费 Caddy HTTPS 以支持外网开麦）: " INPUT_DOMAIN || true
+  read -r -p "公网域名（留空仅本机/HTTP访问；填入已解析域名可自动开启免费 Caddy HTTPS 以支持外网开麦）: " INPUT_DOMAIN < /dev/tty || true
   [[ -n "${INPUT_DOMAIN:-}" ]] && DOMAIN="$INPUT_DOMAIN"
 fi
 
@@ -48,7 +48,9 @@ IMAGE="ghcr.io/soniczhan/watchparty-3d:${IMAGE_TAG}"
 if [[ -n "$DOMAIN" ]]; then
   cat > Caddyfile <<EOF
 ${DOMAIN} {
-  reverse_proxy watchparty:41732
+  reverse_proxy watchparty:41732 {
+    header_up X-Real-IP {remote_host}
+  }
 }
 EOF
   cat > docker-compose.yml <<EOF
@@ -63,6 +65,7 @@ services:
       ROOM_PORT: "41732"
       ROOM_DATA_DIR: /state
       ROOM_PUBLIC_URL: "https://${DOMAIN}"
+      ROOM_TRUST_PROXY: "1"
       ROOM_ICE_SERVERS: '[{"urls":["stun:stun.miwifi.com:3478","stun:stun.qq.com:3478","stun:stun.chat.bilibili.com:3478","stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}]'
     expose:
       - "41732"
@@ -115,10 +118,11 @@ docker compose up -d
 
 echo ""
 echo "=================================================="
-echo "  部署完成！请打开浏览器完成首次开房配置："
+echo "  部署完成！请查看容器日志获取带一次性令牌的首次开房向导链接："
 echo "  ${SETUP_URL}"
 echo ""
 echo "  常用运维命令（在 ${INSTALL_DIR} 执行）："
+echo "    docker compose logs watchparty | grep token   # 获取向导/后台令牌链接"
 echo "    docker compose logs -f    # 查看日志"
 echo "    docker compose pull && docker compose up -d  # 升级版本"
 echo "=================================================="

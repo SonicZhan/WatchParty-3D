@@ -48,22 +48,42 @@ export function parseHuyaDanmu(data) {
 }
 
 export function createHuyaDanmu() {
-  const clients=new Set();let socket, heartbeatTimer, retry, idle;
+  const clients=new Map();let socket, heartbeatTimer, retry, idle;
   function stop(){clearTimeout(retry);clearInterval(heartbeatTimer);socket?.terminate();socket=undefined;}
+  function drop(res){
+    const entry=clients.get(res);
+    if(!entry)return;
+    clearInterval(entry.ping);
+    if(entry.expiry)clearTimeout(entry.expiry);
+    clients.delete(res);
+    if(!res.destroyed && !res.writableEnded)res.end();
+    if(!clients.size)idle=setTimeout(stop,15000);
+  }
   function connect(){
     if(socket||!clients.size)return;
     const connection=socket=new WebSocket('wss://cdnws.api.huya.com',{perMessageDeflate:false,handshakeTimeout:8000,maxPayload:1024*1024});
     connection.on('open',()=>{connection.send(register);connection.send(heartbeat);heartbeatTimer=setInterval(()=>{if(connection.readyState===WebSocket.OPEN)connection.send(heartbeat);},20000);});
-    connection.on('message',data=>{for(const content of parseHuyaDanmu(data)){const chunk=`data: ${JSON.stringify({content})}\n\n`;for(const res of clients)if(!res.destroyed && res.writableLength<65536)res.write(chunk);}});
+    connection.on('message',data=>{for(const content of parseHuyaDanmu(data)){const chunk=`data: ${JSON.stringify({content})}\n\n`;for(const {res} of clients.values())if(!res.destroyed && res.writableLength<65536)res.write(chunk);}});
     connection.on('error',()=>{});
     connection.on('close',()=>{if(socket!==connection)return;clearInterval(heartbeatTimer);socket=undefined;if(clients.size)retry=setTimeout(connect,5000);});
   }
-  function route(req,res){
+  function route(req,res,{group=null,until=null}={}){
     if(clients.size>=48){res.writeHead(503);return res.end();}
     clearTimeout(idle);res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});
-    res.write(': connected\n\n');clients.add(res);connect();
+    res.write(': connected\n\n');
     const ping=setInterval(()=>{if(!res.destroyed)res.write(': ping\n\n');},15000);
-    req.on('close',()=>{clearInterval(ping);clients.delete(res);if(!clients.size)idle=setTimeout(stop,15000);});
+    let expiry=null;
+    if(Number.isFinite(until)){
+      expiry=setTimeout(()=>drop(res),Math.max(0,until-Date.now()));
+      expiry.unref?.();
+    }
+    clients.set(res,{res,group,until,ping,expiry});
+    connect();
+    req.on('close',()=>drop(res));
   }
-  return {route,close(){clearTimeout(idle);stop();for(const res of clients)res.end();clients.clear();}};
+  function revokeGroup(group){
+    if(!group)return;
+    for(const entry of [...clients.values()]) if(entry.group===group) drop(entry.res);
+  }
+  return {route,revokeGroup,close(){clearTimeout(idle);stop();for(const entry of [...clients.values()])drop(entry.res);}};
 }

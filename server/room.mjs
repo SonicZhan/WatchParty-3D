@@ -17,7 +17,7 @@ import { networkInterfaces } from 'node:os';
 import { createHuyaProgrammeResolver, createHuyaRoomResolver } from './huya-live.mjs';
 import { createRoomAdmin } from './room-admin.mjs';
 import { createHuyaDanmu } from './huya-danmu.mjs';
-import { resolveBiliAdvent, resolveBiliStream, getBiliSessionStatus, saveBiliSession, clearBiliSession, createBiliDanmu } from './bili-advent.mjs';
+import { createBiliStreamResolver, getBiliSessionStatus, saveBiliSession, clearBiliSession, reencryptBiliSession, createBiliDanmu } from './bili-advent.mjs';
 import { runSetupServer } from './room-setup.mjs';
 import { createHostConsole } from './host-console.mjs';
 import { createScreenShareController } from './screen-share.mjs';
@@ -144,7 +144,7 @@ const files = new Set(['index.html','room.css','room-ui.css','avatar.js','audito
   'vendor/hls-1.6.13.min.js','vendor/HLS-LICENSE.txt','vendor/flv-1.6.2.min.js','vendor/FLV-LICENSE.txt','pgl-playlist.js','settings.js','pings.js','assets/audio/codex-complete.wav',
   'anime-ui.js','vendor/anime-waapi-4.5.0.js','vendor/ANIMEJS-LICENSE.md','vendor/uiverse/README.md','vendor/uiverse/LICENSE',
   ...['paper.webp','title.png','headset.png','match.png','members.png','controls.png','team.png','audio.png','done.png'].map(name=>'vendor/ticket/'+name),
-  'spectator-props.js','spectator-editor.js','movement.js','gear-model.js','assets/gear/README.md','assets/gear/top-hat.json','assets/gear/sunglasses.json','cinema-visuals.js','ticket-model.js','inventory.js','inventory.css','broadcast.js','game.js','seat-map.js','seat-navigation.js','speech.js','room-client.js','peers.js','voice.js','voice-worklet.js','noise.js','room-chat.js','room-chat.css','vendor/noise/rnnoise.wasm','vendor/noise/workletProcessor.js','vendor/noise/LICENSE','vendor/noise/SHIGUREDO-LICENSE.txt','vendor/noise/RNNOISE-LICENSE.txt','vendor/uiverse/CHAT-LICENSE','vendor/three.min.js']);
+  'spectator-props.js','spectator-editor.js','movement.js','gear-model.js','assets/gear/README.md','assets/gear/top-hat.json','assets/gear/sunglasses.json','cinema-visuals.js','ticket-model.js','inventory.js','inventory.css','broadcast.js','game.js','seat-navigation.js','speech.js','room-client.js','peers.js','voice.js','voice-worklet.js','noise.js','room-chat.js','room-chat.css','vendor/noise/rnnoise.wasm','vendor/noise/workletProcessor.js','vendor/noise/LICENSE','vendor/noise/SHIGUREDO-LICENSE.txt','vendor/noise/RNNOISE-LICENSE.txt','vendor/uiverse/CHAT-LICENSE','vendor/three.min.js']);
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8',
   '.md':'text/plain; charset=utf-8','.txt':'text/plain; charset=utf-8','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg',
   '.mjs':'text/javascript; charset=utf-8','.bin':'application/octet-stream','.json':'application/json; charset=utf-8','.wav':'audio/wav','.wasm':'application/wasm'};
@@ -178,25 +178,55 @@ function hostOK(req) {
   if (h==='127.0.0.1:'+port || h==='localhost:'+port || (publicOrigin && h===new URL(publicOrigin).host)) return true;
   return host==='0.0.0.0' && !publicOrigin;
 }
+function clientIp(req) {
+  const forwarded=req.headers['x-real-ip'];
+  if(process.env.ROOM_TRUST_PROXY==='1' && typeof forwarded==='string' && isIP(forwarded)) return forwarded;
+  return String(req.socket?.remoteAddress || 'unknown');
+}
+function isSecureRequest(req, originStr=publicOrigin) {
+  if(typeof req.headers.origin==='string' && req.headers.origin.startsWith('https://')) return true;
+  if(process.env.ROOM_TRUST_PROXY==='1') {
+    const proto=String(req.headers['x-forwarded-proto']||'').split(',')[0].trim().toLowerCase();
+    if(proto==='https') return true;
+  }
+  if(!originStr) return false;
+  try {
+    const parsed=new URL(originStr);
+    return parsed.protocol==='https:' && (req.headers.origin===originStr || req.headers.host===parsed.host);
+  } catch { return false; }
+}
 const rememberName='cinema_remember_'+config.id;
 const rememberSeconds=180*86400;
 let rememberKey=createHmac('sha256',Buffer.from(config.hash,'hex')).update('cinema/remember/v1/'+config.id).digest();
 const signRemember=payload=>createHmac('sha256',rememberKey).update(payload).digest();
-async function saveRoomConfig() {
-  const next={
-    version:config.version||1,
-    id:config.id,
-    salt:config.salt,
-    hash:config.hash,
-    capacity,
-    ...(persistedPublicOrigin?{publicOrigin:persistedPublicOrigin}:{}),
-    ...(hideIpOption?{hideIpOption:true}:{})
-  };
-  const temp=configFile+'.'+randomUUID()+'.tmp';
-  await writeFile(temp,JSON.stringify(next),{flag:'wx',mode:0o600});
-  await rename(temp,configFile);
+let configWrites=Promise.resolve();
+let showWrites=Promise.resolve();
+let globalLoginFailures={count:0,until:0};
+function saveRoomConfig() {
+  const job=configWrites.then(async()=>{
+    const next={
+      version:config.version||1,
+      id:config.id,
+      salt:config.salt,
+      hash:config.hash,
+      capacity,
+      ...(persistedPublicOrigin?{publicOrigin:persistedPublicOrigin}:{}),
+      ...(hideIpOption?{hideIpOption:true}:{})
+    };
+    const temp=configFile+'.'+randomUUID()+'.tmp';
+    try {
+      await writeFile(temp,JSON.stringify(next),{flag:'wx',mode:0o600});
+      await rename(temp,configFile);
+    } catch(err) {
+      await unlink(temp).catch(()=>{});
+      throw err;
+    }
+  });
+  configWrites=job.catch(()=>{});
+  return job;
 }
 async function updateRoomPassword(newPassword) {
+  const prevSecret=getBiliSecret();
   const salt=randomBytes(16).toString('hex');
   const hash=(await derive(newPassword,salt,32)).toString('hex');
   config.salt=salt;
@@ -204,6 +234,10 @@ async function updateRoomPassword(newPassword) {
   delete config.ownerPassword;
   await saveRoomConfig();
   rememberKey=createHmac('sha256',Buffer.from(hash,'hex')).update('cinema/remember/v1/'+config.id).digest();
+  if(!admin?.getPersistKey?.()) {
+    await reencryptBiliSession(dataDir,prevSecret,getBiliSecret()).catch(()=>{});
+    biliResolver.clearCache();
+  }
 }
 function issueRemember(name,now) {
   const payload=Buffer.from(JSON.stringify([name,now+rememberSeconds*1000,randomUUID()])).toString('base64url');
@@ -223,7 +257,7 @@ function remembered(req) {
   } catch {return null;}
 }
 function cookie(req,value,lifetime,remember=false) {
-  const secure=publicOrigin && (req.headers.origin===publicOrigin || req.headers.host===new URL(publicOrigin).host);
+  const secure=isSecureRequest(req,publicOrigin);
   return (remember?rememberName:'cinema_session')+'='+value+'; Path='+(remember?'/api/':'/')+'; HttpOnly; SameSite=Strict; Max-Age='+lifetime+(secure?'; Secure':'');
 }
 function detach(p) {
@@ -249,14 +283,17 @@ function reply(res,status,object) {
   res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
   res.end(JSON.stringify(object));
 }
-async function body(req) {
+async function rawBody(req, maxBytes=3072) {
   let len=0, parts=[];
   for await(const chunk of req) {
     len+=chunk.length;
-    if(len>3072) throw Error('too_large');
+    if(len>maxBytes) throw Error('too_large');
     parts.push(chunk);
   }
-  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+  return Buffer.concat(parts,len);
+}
+async function body(req, maxBytes=3072) {
+  return JSON.parse((await rawBody(req, maxBytes)).toString('utf8'));
 }
 let announcement=null;
 function listAdminMembers() {
@@ -267,31 +304,40 @@ function listAdminMembers() {
 function kickMember(memberId,actorUser) {
   const target=members.get(memberId);
   if(!target)return {ok:false,status:404,error:'member_not_found'};
-  if(target.user===actorUser)return {ok:false,status:400,error:'cannot_kick_self'};
+  if(actorUser && target.user.group===actorUser.group)return {ok:false,status:400,error:'cannot_kick_self'};
   const targetGroup=target.user.group;
   for(const [key,s] of sessions) if(s.group===targetGroup) sessions.delete(key);
-  send(target,{type:'kicked',reason:'已被房主移出房间'});
-  target.ws.close(4002,'Kicked by host');
-  detach(target);
+  huyaDanmu.revokeGroup(targetGroup);
+  biliDanmu.revokeGroup(targetGroup);
+  for(const m of [...members.values()]) {
+    if(m.user.group!==targetGroup) continue;
+    send(m,{type:'kicked',reason:'已被房主移出房间'});
+    m.ws.close(4002,'Kicked by host');
+    detach(m);
+  }
   return {ok:true};
 }
 function muteMember(memberId,muted,actorUser) {
   const target=members.get(memberId);
   if(!target)return {ok:false,status:404,error:'member_not_found'};
-  if(target.user===actorUser && muted)return {ok:false,status:400,error:'cannot_mute_self'};
+  if(actorUser && target.user.group===actorUser.group && muted)return {ok:false,status:400,error:'cannot_mute_self'};
+  const targetGroup=target.user.group;
   const nextMuted=Boolean(muted);
-  target.adminMuted=nextMuted;
-  send(target,{type:'admin-mute',muted:nextMuted});
-  if(nextMuted) {
-    target.micOpen=false;
-    broadcast({type:'voice-presence',id:target.id,open:false});
+  for(const m of members.values()) {
+    if(m.user.group!==targetGroup) continue;
+    m.adminMuted=nextMuted;
+    send(m,{type:'admin-mute',muted:nextMuted});
+    if(nextMuted) {
+      m.micOpen=false;
+      broadcast({type:'voice-presence',id:m.id,open:false});
+    }
   }
   return {ok:true};
 }
 function muteAll(muted,actorUser) {
   const nextMuted=Boolean(muted);
   for(const m of members.values()) {
-    if(m.user===actorUser) continue;
+    if(actorUser && m.user.group===actorUser.group) continue;
     m.adminMuted=nextMuted;
     send(m,{type:'admin-mute',muted:nextMuted});
     if(nextMuted) {
@@ -306,21 +352,48 @@ function setAnnouncement(text,from) {
   return announcement;
 }
 const admin=await createRoomAdmin({
-  dataDir,roomId:config.id,publicOrigin,session,originOK,body,reply,broadcast,
+  dataDir,roomId:config.id,getPublicOrigin:()=>publicOrigin,session,originOK,body,reply,broadcast,
   listMembers:listAdminMembers,kickMember,muteMember,muteAll,
   getAnnouncement:()=>announcement,setAnnouncement,
   getCapacity:()=>capacity,
-  setCapacity(next){capacity=next;},
-  updateRoomPassword
+  async setCapacity(next){capacity=next; await saveRoomConfig();},
+  updateRoomPassword,
+  getClientIp:clientIp,
+  isSecureRequest,
+  async onAdminPasswordChange(prevPersistKey, nextPersistKey) {
+    const prevSecret = prevPersistKey || Buffer.from(config.hash, 'hex');
+    const nextSecret = nextPersistKey || Buffer.from(config.hash, 'hex');
+    await reencryptBiliSession(dataDir, prevSecret, nextSecret).catch(()=>{});
+    biliResolver.clearCache();
+  }
 });
-async function updateShowConfig(nextShow) {
-  const temp=showFile+'.'+randomUUID()+'.tmp';
-  await writeFile(temp,JSON.stringify(nextShow),{flag:'wx',mode:0o600});
-  await rename(temp,showFile);
-  return currentShow();
+function getBiliSecret() {
+  return admin.getPersistKey?.() || Buffer.from(config.hash, 'hex');
+}
+const biliResolver=createBiliStreamResolver({ dataDir, getSecret: getBiliSecret });
+function updateShowConfig(nextShow) {
+  const job=showWrites.then(async()=>{
+    const temp=showFile+'.'+randomUUID()+'.tmp';
+    try {
+      await writeFile(temp,JSON.stringify(nextShow),{flag:'wx',mode:0o600});
+      await rename(temp,showFile);
+      return currentShow();
+    } catch(err) {
+      await unlink(temp).catch(()=>{});
+      throw err;
+    }
+  });
+  showWrites=job.catch(()=>{});
+  return job;
 }
 function kickAllMembers() {
   const targets=[...members.values()];
+  const groups=new Set(targets.map(t=>t.user.group));
+  for(const g of groups) {
+    for(const [key,s] of sessions) if(s.group===g) sessions.delete(key);
+    huyaDanmu.revokeGroup(g);
+    biliDanmu.revokeGroup(g);
+  }
   for(const target of targets) {
     detach(target);
     target.ws.close(4002,'Kicked by host');
@@ -342,10 +415,12 @@ const screenShare=await createScreenShareController({
   sendToMember:(target,event)=>send(target,event),
   getPublicOrigin:()=>publicOrigin,
   getIceServersFor:id=>iceFor(id),
-  stopWatchRelay:()=>watch?.forceStop?.()
+  stopWatchRelay:()=>watch?.forceStop?.(),
+  getClientIp:clientIp
 });
 const hostConsole=await createHostConsole({
-  dataDir,roomId:config.id,host,port,startedAt,admin,originOK,body,reply,
+  dataDir,roomId:config.id,host,port,startedAt,admin,originOK,
+  body:req=>body(req,8192),reply,
   listMembers:listAdminMembers,kickMember,kickAllMembers,muteMember,muteAll,
   getAnnouncement:()=>announcement,setAnnouncement,
   getCapacity:()=>capacity,
@@ -368,10 +443,21 @@ const hostConsole=await createHostConsole({
   getLanUrls:lanAddresses,
   getHideIpOption:()=>hideIpOption,
   async setHideIpOption(next){hideIpOption=Boolean(next); await saveRoomConfig();},
-  getBiliAuthStatus:()=>getBiliSessionStatus(dataDir),
-  saveBiliAuth:(sessdata,meta)=>saveBiliSession(dataDir,sessdata,meta),
-  clearBiliAuth:()=>clearBiliSession(dataDir),
-  screenShare
+  getBiliAuthStatus:()=>getBiliSessionStatus(dataDir,{secret:getBiliSecret()}),
+  async saveBiliAuth(sessdata,meta){
+    const res=await saveBiliSession(dataDir,sessdata,{...meta,secret:getBiliSecret()});
+    biliResolver.clearCache();
+    return res;
+  },
+  async clearBiliAuth(){
+    const res=await clearBiliSession(dataDir);
+    biliResolver.clearCache();
+    return res;
+  },
+  screenShare,
+  hostToken:process.env.ROOM_HOST_TOKEN,
+  getClientIp:clientIp,
+  isSecureRequest
 });
 watch=createWatchRelay({
   members,broadcast,reply,body,session,originOK,
@@ -406,39 +492,54 @@ const server = http.createServer(async(req,res)=>{
     }
     if(route==='/api/bili-advent'){
       if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
-      if(!session(req))return reply(res,401,{error:'login_required'});
-      return reply(res,200,await resolveBiliAdvent({dataDir}));
+      const user=session(req);
+      if(!user)return reply(res,401,{error:'login_required'});
+      user.biliBudget??=newBucket(12);
+      if(!take(user.biliBudget,1,12,performance.now()))return reply(res,429,{error:'rate_limited'});
+      return reply(res,200,await biliResolver.resolveAdvent());
     }
     if(route==='/api/bili-stream'){
       if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
-      if(!session(req))return reply(res,401,{error:'login_required'});
+      const user=session(req);
+      if(!user)return reply(res,401,{error:'login_required'});
+      user.biliBudget??=newBucket(12);
+      if(!take(user.biliBudget,1,12,performance.now()))return reply(res,429,{error:'rate_limited'});
       const roomId=String(url.searchParams.get('room')||'').trim();
       const allowed=roomId==='1883358196' || roomId==='21622811' ||
         (admin.channel==='custom' && admin.customStream?.type==='bili' && admin.customStream.url===roomId);
       if(!allowed)return reply(res,403,{error:'room_not_allowed'});
-      return reply(res,200,await resolveBiliStream({roomId,dataDir}));
+      return reply(res,200,await biliResolver.resolveStream(roomId));
     }
     if(route==='/api/bili-advent-danmu'){
       if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
-      if(!session(req))return reply(res,401,{error:'login_required'});
-      return biliDanmu.route(req,res);
+      const user=session(req);
+      if(!user)return reply(res,401,{error:'login_required'});
+      return biliDanmu.route(req,res,{group:user.group,until:user.until});
     }
     if(route==='/api/huya-danmu'){
       if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
-      if(!session(req))return reply(res,401,{error:'login_required'});
-      return huyaDanmu.route(req,res);
+      const user=session(req);
+      if(!user)return reply(res,401,{error:'login_required'});
+      return huyaDanmu.route(req,res,{group:user.group,until:user.until});
     }
     if(route==='/api/programme/clock')return await programmeClock.route(req,res);
     if(route.startsWith('/api/commentary/')){
-      if(!session(req)) return reply(res,401,{error:'login_required'});
+      const user=session(req);
+      if(!user) return reply(res,401,{error:'login_required'});
       if(!originOK(req,req.method==='POST')) return reply(res,403,{error:'invalid_origin'});
       const match = route === '/api/commentary/match';
       if(match ? req.method!=='POST' : req.method!=='GET') return reply(res,405,{error:'method_not_allowed'});
       if(!match && !/^\/api\/commentary\/(status|live\.m3u8|segment-[a-f0-9]{32}-\d+\.ts)$/.test(route))
         return reply(res,404,{error:'not_found'});
+      let matchBody=null;
+      if(match) {
+        user.commentaryBudget??=newBucket(8);
+        if(!take(user.commentaryBudget,2,8,performance.now()))return reply(res,429,{error:'rate_limited'});
+        matchBody=await rawBody(req,12288);
+      }
       // Forward only fixed local resources, never viewer cookies or external URLs.
       const upstream=http.request({hostname:'127.0.0.1',port:commentaryPort,path:route,method:req.method,
-        headers:match?{'content-type':'application/json'}:{}}, response=>{
+        headers:match?{'content-type':'application/json','content-length':matchBody.length}:{}}, response=>{
         res.writeHead(response.statusCode,{'Content-Type':response.headers['content-type']||'application/octet-stream',
           'Cache-Control':response.headers['cache-control']||'no-store'});
         response.on('error',()=>res.destroy());
@@ -452,7 +553,8 @@ const server = http.createServer(async(req,res)=>{
         reply(res,503,{error:'commentary_unavailable'});
       });
       res.on('close',()=>upstream.destroy());
-      req.pipe(upstream);
+      if(match) upstream.end(matchBody);
+      else upstream.end();
       return;
     }
     if(route.startsWith('/api/watch/'))return await watch.route(req,res,url);
@@ -473,6 +575,8 @@ const server = http.createServer(async(req,res)=>{
       const current=sessions.get(tokenFor(req));
       if(current) {
         for(const [key,s] of sessions) if(s.group===current.group) sessions.delete(key);
+        huyaDanmu.revokeGroup(current.group);
+        biliDanmu.revokeGroup(current.group);
         for(const p of members.values()) if(p.user.group===current.group) endSession(p);
       }
       res.setHeader('Set-Cookie',cookie(req,'',0));
@@ -481,20 +585,28 @@ const server = http.createServer(async(req,res)=>{
     if(req.method==='POST' && route==='/api/login') {
       if(!originOK(req)) return reply(res,403,{error:'invalid_origin'});
       if(!/^application\/json\b/i.test(req.headers['content-type']||'')) return reply(res,415,{error:'invalid_content_type'});
-      const forwarded=req.headers['x-real-ip'];
-      const ip=process.env.ROOM_TRUST_PROXY==='1' && typeof forwarded==='string' && isIP(forwarded)
-        ? forwarded : req.socket.remoteAddress;
+      const ip=clientIp(req);
       const now=Date.now();
       let limit=attempts.get(ip);
-      if(!limit && attempts.size>=4096) return reply(res,429,{error:'rate_limited'});
+      if(!limit && attempts.size>=4096) {
+        for(const [k,v] of attempts) if(v.until<=now) attempts.delete(k);
+        if(attempts.size>=4096) return reply(res,429,{error:'rate_limited'});
+      }
       if(!limit||limit.until<=now) attempts.set(ip,limit={n:0,until:now+60000});
-      if(limit.n>=20) return reply(res,429,{error:'rate_limited'});
+      if(globalLoginFailures.until<=now) globalLoginFailures={count:0,until:now+60000};
+      if(limit.n>=20 || globalLoginFailures.count>=120) return reply(res,429,{error:'rate_limited'});
+      limit.n++;
       const data=await body(req);
       const name=typeof data?.name==='string'?data.name.normalize('NFKC').trim():'';
-      if(!name || Array.from(name).length>24 || /[\p{Cc}\p{Cf}]/u.test(name)) return reply(res,400,{error:'invalid_name'});
-      if(typeof data.password!=='string'||Buffer.byteLength(data.password)>256) return reply(res,401,{error:'invalid_credentials'});
+      if(!name || Array.from(name).length>24 || /[\p{Cc}\p{Cf}]/u.test(name)) {
+        limit.n=Math.max(0,limit.n-1);
+        return reply(res,400,{error:'invalid_name'});
+      }
+      if(typeof data.password!=='string'||Buffer.byteLength(data.password)>256) {
+        globalLoginFailures.count++;
+        return reply(res,401,{error:'invalid_credentials'});
+      }
       if(pendingLogins>=8) return reply(res,429,{error:'rate_limited'});
-      limit.n++;
       let accepted=false;
       if(data.password) {
         pendingLogins++;
@@ -503,13 +615,33 @@ const server = http.createServer(async(req,res)=>{
       } else if(originOK(req,true)) {
         accepted=Boolean(remembered(req));
       }
-      if(String(data.roomId)!==config.id || !accepted)return reply(res,401,{error:'invalid_credentials'});
+      if(String(data.roomId)!==config.id || !accepted) {
+        globalLoginFailures.count++;
+        if(globalLoginFailures.count>=30) await new Promise(r=>setTimeout(r,Math.min(500,(globalLoginFailures.count-29)*25)));
+        return reply(res,401,{error:'invalid_credentials'});
+      }
       limit.n=Math.max(0,limit.n-1);
       if(members.size>=capacity) return reply(res,409,{error:'room_full'});
-      if(sessions.size>=4096) return reply(res,429,{error:'rate_limited'});
-      const token=randomBytes(32).toString('hex');
+      const priorToken=tokenFor(req);
       const prior=session(req);
       const group=prior?.group || randomUUID();
+      if(priorToken) sessions.delete(priorToken);
+      const groupTokens=[...sessions.entries()].filter(([,s])=>s.group===group);
+      while(groupTokens.length>=8) {
+        const [evictKey]=groupTokens.shift();
+        sessions.delete(evictKey);
+      }
+      if(sessions.size>=4096) {
+        for(const [k,s] of sessions) if(s.until<=now) sessions.delete(k);
+        if(sessions.size>=4096) {
+          const activeGroups=new Set([...members.values()].map(m=>m.user.group));
+          for(const [k,s] of sessions) {
+            if(!activeGroups.has(s.group)) { sessions.delete(k); if(sessions.size<4096) break; }
+          }
+        }
+        if(sessions.size>=4096) return reply(res,429,{error:'rate_limited'});
+      }
+      const token=randomBytes(32).toString('hex');
       const viewerId=typeof data.viewerId==='string' && /^[a-f0-9-]{36}$/i.test(data.viewerId) ? data.viewerId : group;
       const voiceKey=createHmac('sha256',config.hash).update(viewerId+'\0'+name).digest('hex').slice(0,32);
       const hideIP=data.hideIP===true;
@@ -524,6 +656,14 @@ const server = http.createServer(async(req,res)=>{
     }
     if(req.method!=='GET' && req.method!=='HEAD') return reply(res,405,{error:'method_not_allowed'});
     if(route==='/setup' || route==='/setup/') {
+      const tokenParam=url.searchParams.get('token');
+      if(req.method==='GET' && tokenParam) {
+        const setCookie=hostConsole.exchangeTokenCookie(req,tokenParam);
+        if(setCookie) {
+          res.writeHead(302,{Location:'/setup','Set-Cookie':setCookie,'Cache-Control':'no-store'});
+          return res.end();
+        }
+      }
       const setupLocal=path.join(root,'setup.html');
       const setupHtml=await readFile(setupLocal);
       res.writeHead(200,{'content-type':'text/html; charset=utf-8','content-length':setupHtml.length,'cache-control':'no-store'});
@@ -538,16 +678,19 @@ const server = http.createServer(async(req,res)=>{
     const info=await stat(local);
     const ext=path.extname(file);
     const contentType=mime[ext] || 'text/plain; charset=utf-8';
+    const extraHeaders=file==='huya-source.html'
+      ? {'Content-Security-Policy':"default-src 'self' https: data: blob:; script-src 'self' https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline'; frame-src https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'"}
+      : {};
     const accept=String(req.headers['accept-encoding']||'');
     const encoding=info.size>=1024 && compressibleExt.has(ext)
       ? (/\bbr\b/i.test(accept)?'br':/\bgzip\b/i.test(accept)?'gzip':null) : null;
     if(encoding) {
       const payload=await compressedAsset(file,local,info,encoding);
-      res.writeHead(200,{'content-type':contentType,'content-encoding':encoding,'vary':'Accept-Encoding','content-length':payload.length,'cache-control':'no-cache'});
+      res.writeHead(200,{'content-type':contentType,'content-encoding':encoding,'vary':'Accept-Encoding','content-length':payload.length,'cache-control':'no-cache',...extraHeaders});
       if(req.method==='HEAD') return res.end();
       return res.end(payload);
     }
-    res.writeHead(200,{'content-type':contentType,'content-length':info.size,'cache-control':'no-cache'});
+    res.writeHead(200,{'content-type':contentType,'content-length':info.size,'cache-control':'no-cache',...extraHeaders});
     if(req.method==='HEAD') return res.end();
     createReadStream(local).on('error',()=>res.destroy()).pipe(res);
   } catch(e) {
@@ -575,10 +718,14 @@ function iceFor(id) {
 }
 const wss=new WebSocketServer({noServer:true,maxPayload:65536,perMessageDeflate:false});
 const hostScreenWss=new WebSocketServer({noServer:true,maxPayload:65536,perMessageDeflate:false});
-hostScreenWss.on('connection',ws=>{
+hostScreenWss.on('connection',(ws,auth)=>{
   let credits=300,last=Date.now();
+  hostConsole.registerHostSocket(ws);
+  const expiry=setTimeout(()=>ws.close(4001,'Host auth expired'),Math.max(0,auth.expiresAt-Date.now()));
+  expiry.unref();
   ws.on('error',()=>ws.terminate());
   ws.on('message',(raw,isBinary)=>{
+    if(!hostConsole.isEpochValid(auth.epoch) || Date.now()>=auth.expiresAt) return ws.close(4001,'Host auth revoked');
     if(isBinary)return;
     const now=Date.now();
     credits=Math.min(300,credits+(now-last)*0.25)-1;last=now;
@@ -599,14 +746,19 @@ hostScreenWss.on('connection',ws=>{
       screenShare.routeSignal({fromId:'host',message:m});
     }
   });
-  ws.once('close',()=>screenShare.detachHostSocket(ws));
+  ws.once('close',()=>{
+    clearTimeout(expiry);
+    hostConsole.unregisterHostSocket(ws);
+    screenShare.detachHostSocket(ws);
+  });
 });
 server.on('upgrade',(req,socket,head)=>{
   const deny=(code,reason)=>socket.end('HTTP/1.1 '+code+' '+reason+'\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
   if(!hostOK(req)||!originOK(req,true)) return deny(403,'Forbidden');
   if(req.url==='/ws-host-screen'){
-    if(!hostConsole.isAuthorized(req)) return deny(403,'Forbidden');
-    return hostScreenWss.handleUpgrade(req,socket,head,ws=>hostScreenWss.emit('connection',ws));
+    const auth=hostConsole.verifyAuth(req);
+    if(!auth.ok) return deny(403,'Forbidden');
+    return hostScreenWss.handleUpgrade(req,socket,head,ws=>hostScreenWss.emit('connection',ws,auth));
   }
   const user=session(req);
   if(req.url!=='/ws') return deny(404,'Not Found');
@@ -795,7 +947,7 @@ wss.on('connection',(ws,user,show)=>{
     if(!m||typeof m!=='object') return;
     if(m.type==='screen-signal'){
       const rate=screenShare.isActiveSharer(p.id)?120:20;
-      if(!take(p.screenSignalBudget,rate,400,performance.now()))return;
+      if(!take(p.screenSignalBudget,rate,400,performance.now()))return ws.close(1008,'Rate limit');
       screenShare.routeSignal({fromId:p.id,message:m});
       return;
     }
@@ -890,6 +1042,9 @@ const maintenance=setInterval(()=>{
 },20000);
 maintenance.unref();
 server.on('error',e=>{console.error('Room service:',e.message);process.exit(1);});
-server.listen(port,host,()=>console.log('Cinema room '+config.id+' listening on http://'+host+':'+port+roomPath));
+server.listen(port,host,()=>{
+  console.log('Cinema room '+config.id+' listening on http://'+host+':'+port+roomPath);
+  console.log('Host console token saved to '+hostConsole.hostTokenPath);
+});
 function stop(){clearInterval(maintenance);huyaDanmu.close();biliDanmu.close();programmeClock.close();watch.close();for(const p of members.values())p.ws.terminate();server.close();server.closeAllConnections();}
 process.once('SIGINT',stop);process.once('SIGTERM',stop);

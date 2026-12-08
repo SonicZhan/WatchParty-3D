@@ -62,17 +62,22 @@ export function validateCustomStream(input) {
   }
   let parsed;
   try {parsed=new URL(rawUrl);} catch {return null;}
+  if(parsed.username || parsed.password)return null;
   const isLocalHttp=parsed.protocol==='http:' && (parsed.hostname==='127.0.0.1' || parsed.hostname==='localhost');
   if(parsed.protocol!=='https:' && !isLocalHttp)return null;
   return {type,url:parsed.href,label};
 }
 
 export async function createRoomAdmin({
-  dataDir,roomId='',publicOrigin='',session,originOK,body,reply,broadcast,
+  dataDir,roomId='',publicOrigin='',getPublicOrigin=null,session,originOK,body,reply,broadcast,
   listMembers=()=>[],kickMember,muteMember,muteAll,
   getAnnouncement=()=>null,setAnnouncement,
-  getCapacity=()=>12,setCapacity,updateRoomPassword
+  getCapacity=()=>12,setCapacity,updateRoomPassword,
+  getClientIp=req=>String(req.socket?.remoteAddress || 'unknown'),
+  isSecureRequest=(req,originStr)=>Boolean(originStr && (req.headers.origin===originStr || req.headers.host===new URL(originStr).host)),
+  onAdminPasswordChange=null
 }) {
+  const resolvePublicOrigin = typeof getPublicOrigin === 'function' ? getPublicOrigin : () => publicOrigin;
   const filename=path.join(dataDir,'channel.json');
   const saved=await optionalFile(filename);
   let channel='zh';
@@ -97,8 +102,10 @@ export async function createRoomAdmin({
   let persistKey=secret ? createHmac('sha256',Buffer.from(secret,'utf8')).update('cinema/admin-persist/v1/'+roomId).digest() : null;
   const adminCookieName='cinema_admin_'+(roomId || 'room');
   const signPersist=payload=>createHmac('sha256',persistKey).update(payload).digest();
+  const adminAttempts=new Map();
   let total={count:0,until:0};
   let writes=Promise.resolve();
+  let adminPasswordWrites=Promise.resolve();
 
   function setSecret(nextSecret) {
     secret=nextSecret || null;
@@ -112,17 +119,23 @@ export async function createRoomAdmin({
     if(typeof nextSecret!=='string' || nextSecret.length<6 || Buffer.byteLength(nextSecret)>256) {
       throw Error('invalid_admin_password');
     }
-    const adminFile=path.join(dataDir,'admin-password');
-    const temp=adminFile+'.'+randomUUID()+'.tmp';
-    try {
-      await writeFile(temp,nextSecret+'\n',{flag:'wx',mode:0o600});
-      await rename(temp,adminFile);
-    } catch(err) {
-      await unlink(temp).catch(()=>{});
-      throw err;
-    }
-    setSecret(nextSecret);
-    return true;
+    const job=adminPasswordWrites.then(async()=>{
+      const prevPersistKey=persistKey;
+      const adminFile=path.join(dataDir,'admin-password');
+      const temp=adminFile+'.'+randomUUID()+'.tmp';
+      try {
+        await writeFile(temp,nextSecret+'\n',{flag:'wx',mode:0o600});
+        await rename(temp,adminFile);
+      } catch(err) {
+        await unlink(temp).catch(()=>{});
+        throw err;
+      }
+      setSecret(nextSecret);
+      if(onAdminPasswordChange) await onAdminPasswordChange(prevPersistKey,persistKey);
+      return true;
+    });
+    adminPasswordWrites=job.catch(()=>{});
+    return await job;
   }
 
   function issueAdminCookie(req,voiceKey,now) {
@@ -131,7 +144,7 @@ export async function createRoomAdmin({
     return formatAdminCookie(req,token,persistSeconds);
   }
   function formatAdminCookie(req,value,lifetime) {
-    const secure=publicOrigin && (req.headers.origin===publicOrigin || req.headers.host===new URL(publicOrigin).host);
+    const secure=isSecureRequest(req,resolvePublicOrigin());
     return adminCookieName+'='+value+'; Path=/api/admin/; HttpOnly; SameSite=Strict; Max-Age='+lifetime+(secure?'; Secure':'');
   }
   function hasValidAdminCookie(req,user) {
@@ -234,18 +247,26 @@ export async function createRoomAdmin({
       return reply(res,415,{error:'invalid_content_type'});
     if(route==='/api/admin/unlock') {
       if(!expected)return reply(res,503,{error:'admin_unavailable'});
+      const ip=getClientIp(req);
+      const now=Date.now();
+      if(!adminAttempts.has(ip) && adminAttempts.size>=1024) {
+        for(const [k,v] of adminAttempts) if(v.until<=now) adminAttempts.delete(k);
+        if(adminAttempts.size>=1024) return reply(res,429,{error:'rate_limited'});
+      }
+      let entry=adminAttempts.get(ip);
+      if(!entry || entry.until<=now) {
+        entry={count:0,until:now+60000};
+        adminAttempts.set(ip,entry);
+      }
+      if(total.until<=now)total={count:0,until:now+60000};
+      if(entry.count>=6 || total.count>=60)return reply(res,429,{error:'rate_limited'});
       const data=await body(req);
       if(session(req)!==user)return reply(res,401,{error:'login_required'});
-      const now=Date.now();
-      if(!user.adminAttempts || user.adminAttempts.until<=now)
-        user.adminAttempts={count:0,until:now+60000};
-      if(total.until<=now)total={count:0,until:now+60000};
-      if(user.adminAttempts.count>=6 || total.count>=60)return reply(res,429,{error:'rate_limited'});
       if(typeof data?.password!=='string' || !timingSafeEqual(expected,digest(data.password))) {
-        user.adminAttempts.count++;total.count++;
+        entry.count++;total.count++;
         return reply(res,401,{error:'invalid_admin_password'});
       }
-      delete user.adminAttempts;
+      adminAttempts.delete(ip);
       user.adminUntil=Math.min(user.until,now+grantMs);
       if(persistKey && user.voiceKey) res.setHeader('Set-Cookie',issueAdminCookie(req,user.voiceKey,now));
       return reply(res,200,stateSnapshot(true));
@@ -294,7 +315,11 @@ export async function createRoomAdmin({
     if(route==='/api/admin/capacity') {
       const n=Number(data?.capacity);
       if(!setCapacity || !Number.isInteger(n) || n<1 || n>50)return reply(res,400,{error:'invalid_capacity'});
-      setCapacity(n);
+      try {
+        await setCapacity(n);
+      } catch {
+        return reply(res,503,{error:'capacity_save_failed'});
+      }
       return reply(res,200,{ok:true,capacity:getCapacity()});
     }
     if(route==='/api/admin/password') {

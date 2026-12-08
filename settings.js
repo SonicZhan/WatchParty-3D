@@ -637,11 +637,13 @@
       headers:{'content-type':'application/json'}, body:JSON.stringify(data), signal:AbortSignal.timeout(8000)});
   }
   function syncAdminStateSnapshot(result, revision, respectRevision = true) {
-    if (roomChannels.includes(result.channel) && (!respectRevision || revision === channelRevision)) {
+    const revMatches = !respectRevision || revision === channelRevision;
+    if (roomChannels.includes(result.channel) && revMatches) {
       confirmedChannel = result.channel;
       adminChannel.value = confirmedChannel;
     }
-    if (result.customStream) applyCustomSnapshot(result.customStream);
+    const editingCustom = [adminCustomType, adminCustomUrl, adminCustomLabel].includes(document.activeElement);
+    if (result.customStream && revMatches && !editingCustom) applyCustomSnapshot(result.customStream);
     if (Array.isArray(result.members)) adminMembers = result.members;
     if (Number.isInteger(result.capacity) && adminCapacityInput) adminCapacityInput.value = String(result.capacity);
     if (result.announcement !== undefined && adminAnnounceInput && document.activeElement !== adminAnnounceInput) {

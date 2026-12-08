@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.2.1)"
         required: true
-        default: "v1.0.0"
+        default: ""
 
 permissions:
   contents: write
@@ -25,31 +25,7 @@ jobs:
           node-version: "22"
       - run: npm ci --prefix server --omit=dev --ignore-scripts
       - name: Run non-browser verification suites
-        run: |
-          node --test \
-            server/huya-live.test.mjs \
-            server/room.test.mjs \
-            server/room-admin.test.mjs \
-            server/setup-wizard.test.mjs \
-            server/tunnel.test.mjs \
-            server/voice-spatial.test.mjs \
-            server/huya-danmu.test.mjs \
-            server/seat-sight.test.mjs \
-            server/seat-physics.test.mjs \
-            server/surface-pings.test.mjs \
-            server/watch-channels.test.mjs \
-            server/prop-network.test.mjs \
-            server/room-chat.test.mjs \
-            server/commentary-align.test.mjs \
-            server/buffer-barrier.test.mjs \
-            server/playout-clock.test.mjs \
-            server/programme-clock.test.mjs \
-            server/player-name-labels.test.mjs \
-            server/movement.test.mjs \
-            server/webm-window.test.mjs \
-            server/pgl-live.test.mjs \
-            server/huya-programme.test.mjs \
-            server/bili-advent.test.mjs
+        run: npm test --prefix server
 
   docker:
     needs: test
@@ -67,15 +43,26 @@ jobs:
         id: meta
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if [ -z "$TAG" ]; then
+            echo "tag input is required for manual dispatch" >&2
+            exit 1
+          fi
+          TAGS="ghcr.io/soniczhan/watchparty-3d:${TAG}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAGS="${TAGS},ghcr.io/soniczhan/watchparty-3d:latest"
+          fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            echo "${TAGS}" | tr ',' '\n'
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: |
-            ghcr.io/soniczhan/watchparty-3d:${{ steps.meta.outputs.tag }}
-            ghcr.io/soniczhan/watchparty-3d:latest
+          tags: ${{ steps.meta.outputs.tags }}
 
   bundle-windows:
     needs: test

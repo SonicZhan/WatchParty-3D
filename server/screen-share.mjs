@@ -109,6 +109,7 @@ export async function createScreenShareController({
   getPublicOrigin = () => '',
   getIceServersFor = () => [],
   stopWatchRelay = () => {},
+  getClientIp = req => String(req.socket?.remoteAddress || 'unknown'),
 }) {
   const configFile = path.join(dataDir, 'screen-share.json');
   let config = {
@@ -139,8 +140,10 @@ export async function createScreenShareController({
 
   let active = null;
   let writes = Promise.resolve();
-  let attempts = new Map();
+  const attempts = new Map();
   let totalAttempts = { count: 0, until: 0 };
+  let pendingVerifies = 0;
+  const MAX_PENDING_VERIFIES = 4;
 
   async function saveConfig() {
     const job = writes.then(() => atomicWrite(configFile, JSON.stringify(config, null, 2), 0o600));
@@ -171,6 +174,7 @@ export async function createScreenShareController({
     }
     const viewerCount = [...members.keys()].filter(id => id !== active.sharerId).length;
     return {
+      ...base,
       active: true,
       sessionId: active.sessionId,
       sharerId: active.sharerId,
@@ -181,7 +185,6 @@ export async function createScreenShareController({
       maxBitrateMbps: active.maxBitrateMbps,
       startedAt: active.startedAt,
       viewerCount,
-      ...base,
     };
   }
 
@@ -283,10 +286,10 @@ export async function createScreenShareController({
       next.passwordSalt = '';
       next.passwordHash = '';
     } else if (typeof input.password === 'string' && input.password.length > 0) {
-      if (input.password.length < 4 || Buffer.byteLength(input.password) > 256) {
+      if (input.password.length < 8 || Buffer.byteLength(input.password) > 256) {
         throw Object.assign(new Error('invalid_screen_share_password'), {
           status: 400,
-          message: '客户端共享密码至少 4 位且不超过 256 字节',
+          message: '客户端共享密码至少 8 位且不超过 256 字节',
         });
       }
       const salt = randomBytes(16).toString('hex');
@@ -393,6 +396,7 @@ export async function createScreenShareController({
     if (!payload) return false;
     const to = message.to;
     if (fromId === active.sharerId) {
+      if (payload.description && payload.description.type !== 'offer') return false;
       if (typeof to !== 'string' || to === active.sharerId) return false;
       const target = members.get(to);
       if (!target) return false;
@@ -404,6 +408,7 @@ export async function createScreenShareController({
       });
       return true;
     }
+    if (payload.description && payload.description.type !== 'answer') return false;
     if (to !== active.sharerId || !members.has(fromId)) return false;
     const forward = {
       type: 'screen-signal',
@@ -439,28 +444,38 @@ export async function createScreenShareController({
       return { ok: false, status: 403, error: 'password_not_configured', message: '房主尚未设置客户端共享权限密码' };
     }
     const now = Date.now();
-    if (!attempts.has(key) && attempts.size >= 1024) attempts = new Map();
+    if (!attempts.has(key) && attempts.size >= 1024) {
+      for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
+      if (attempts.size >= 1024) {
+        return { ok: false, status: 429, error: 'rate_limited', message: '密码尝试过于频繁，请 1 分钟后再试' };
+      }
+    }
     let entry = attempts.get(key);
     if (!entry || entry.until <= now) {
       entry = { count: 0, until: now + 60_000 };
       attempts.set(key, entry);
     }
     if (totalAttempts.until <= now) totalAttempts = { count: 0, until: now + 60_000 };
-    if (entry.count >= 6 || totalAttempts.count >= 60) {
+    if (entry.count >= 6 || totalAttempts.count >= 60 || pendingVerifies >= MAX_PENDING_VERIFIES) {
       return { ok: false, status: 429, error: 'rate_limited', message: '密码尝试过于频繁，请 1 分钟后再试' };
     }
+    entry.count++;
+    totalAttempts.count++;
     if (typeof candidate !== 'string' || !candidate || Buffer.byteLength(candidate) > 256) {
-      entry.count++;
-      totalAttempts.count++;
       return { ok: false, status: 401, error: 'invalid_screen_share_password', message: '共享权限密码不正确' };
     }
-    const derived = await derive(candidate, config.passwordSalt, 32);
+    pendingVerifies++;
+    let derived;
+    try {
+      derived = await derive(candidate, config.passwordSalt, 32);
+    } finally {
+      pendingVerifies--;
+    }
     const expected = Buffer.from(config.passwordHash, 'hex');
     if (derived.length !== expected.length || !timingSafeEqual(derived, expected)) {
-      entry.count++;
-      totalAttempts.count++;
       return { ok: false, status: 401, error: 'invalid_screen_share_password', message: '共享权限密码不正确' };
     }
+    totalAttempts.count = Math.max(0, totalAttempts.count - 1);
     attempts.delete(key);
     return {
       ok: true,
@@ -469,6 +484,16 @@ export async function createScreenShareController({
         until: now + 30 * 60_000,
       },
     };
+  }
+
+  function resolveMemberForGroup(group, peerId) {
+    if (typeof peerId === 'string' && peerId) {
+      const target = members.get(peerId);
+      if (!target || target.user.group !== group) return { error: 'invalid_peer' };
+      return { member: target };
+    }
+    const fallback = [...members.values()].find(m => m.user.group === group);
+    return fallback ? { member: fallback } : { error: 'join_room_first' };
   }
 
   async function route(req, res, routePath) {
@@ -489,7 +514,7 @@ export async function createScreenShareController({
     const data = await body(req);
 
     if (routePath === '/api/screen-share/unlock') {
-      const rateKey = s.group || String(req.socket?.remoteAddress || 'unknown');
+      const rateKey = getClientIp(req);
       const result = await verifyClientPassword(data?.password, rateKey);
       if (!result.ok) {
         return reply(res, result.status, { error: result.error, message: result.message });
@@ -503,8 +528,11 @@ export async function createScreenShareController({
     }
 
     if (routePath === '/api/screen-share/start') {
-      const member = [...members.values()].find(m => m.user.group === s.group);
-      if (!member) return reply(res, 401, { error: 'join_room_first' });
+      const resolved = resolveMemberForGroup(s.group, data?.peerId);
+      if (resolved.error) {
+        return reply(res, resolved.error === 'invalid_peer' ? 403 : 401, { error: resolved.error });
+      }
+      const member = resolved.member;
       if (!config.allowClientShare) {
         return reply(res, 403, { error: 'client_share_disabled', message: '房主未开启客户端屏幕共享' });
       }
@@ -530,7 +558,8 @@ export async function createScreenShareController({
     }
 
     if (routePath === '/api/screen-share/stop') {
-      const member = [...members.values()].find(m => m.user.group === s.group);
+      const resolved = resolveMemberForGroup(s.group, data?.peerId);
+      const member = resolved.member;
       if (!active || active.isHost || !member || active.sharerId !== member.id) {
         return reply(res, 403, { error: 'not_active_sharer' });
       }

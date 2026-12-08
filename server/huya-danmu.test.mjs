@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseHuyaDanmu} from './huya-danmu.mjs';
+import {EventEmitter} from 'node:events';
+import {createHuyaDanmu, parseHuyaDanmu} from './huya-danmu.mjs';
 const s=(tag,value)=>Buffer.concat([Buffer.from([(tag<<4)|6,Buffer.byteLength(value)]),Buffer.from(value)]);
 const bytes=(tag,value)=>Buffer.concat([Buffer.from([(tag<<4)|13,0,0,value.length]),value]);
 function packet(content){
@@ -13,4 +14,23 @@ test('parses live chat and rejects truncated or unrelated packets',()=>{
   assert.deepEqual(parseHuyaDanmu(packet('测试').subarray(0,5)),[]);
   assert.deepEqual(parseHuyaDanmu(Buffer.from([0,3])),[]);
   assert.deepEqual(parseHuyaDanmu(packet('\u0000')),[]);
+});
+
+test('createHuyaDanmu revokes kicked/logged-out groups and cleans ping timers on close (S14)',()=>{
+  const danmu=createHuyaDanmu();
+  const makeRes=()=>{
+    const r=new EventEmitter();
+    r.destroyed=false;r.writableEnded=false;r.writableLength=0;
+    r.writeHead=()=>{};r.write=()=>{};r.end=()=>{r.writableEnded=true;};
+    return r;
+  };
+  const reqA=new EventEmitter(), resA=makeRes();
+  const reqB=new EventEmitter(), resB=makeRes();
+  danmu.route(reqA,resA,{group:'g-kick',until:Date.now()+60_000});
+  danmu.route(reqB,resB,{group:'g-stay',until:Date.now()+60_000});
+  danmu.revokeGroup('g-kick');
+  assert.equal(resA.writableEnded,true);
+  assert.equal(resB.writableEnded,false);
+  danmu.close();
+  assert.equal(resB.writableEnded,true);
 });

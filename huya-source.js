@@ -25,8 +25,12 @@
   const decoderRetries = [];
   let wantsSound = !embedded && Boolean(token);
   let matchVolume = wantsSound ? 100 : 65;
-  if (embedded && document.referrer && new URL(document.referrer).origin===location.origin) {
-    matchVolume=parent.cinemaSettings?.get().matchVolume ?? 65;
+  if (embedded && document.referrer) {
+    try {
+      if (new URL(document.referrer).origin === location.origin) {
+        matchVolume = parent.cinemaSettings?.get().matchVolume ?? 65;
+      }
+    } catch {}
   }
   const dvr=window.createProgrammeClock?.({
     getPlayer:()=>provider==='pgl' && ready ? youtube : null,
@@ -120,6 +124,17 @@
     }
     return openBiliRoom(roomCid, title);
   }
+  function parseSafeStreamUrl(rawUrl) {
+    if (typeof rawUrl !== 'string') return null;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.length > 2048 || /[\s\u0000-\u001f\u007f]/.test(trimmed)) return null;
+    let parsed;
+    try { parsed = new URL(trimmed); } catch { return null; }
+    if (parsed.username || parsed.password) return null;
+    const isLocalHttp = parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+    if (parsed.protocol !== 'https:' && !isLocalHttp) return null;
+    return parsed;
+  }
   function openCustomStream({type, url, label}) {
     const title = label || '自定义直播源';
     if (type === 'bili' && /^[0-9]{1,12}$/.test(url || '')) {
@@ -138,19 +153,20 @@
         title
       });
     }
+    const parsed = parseSafeStreamUrl(url);
+    if (!parsed) {
+      status.textContent = '自定义直播链接无效';
+      announce(title, '链接无效');
+      return null;
+    }
+    const safeUrl = parsed.href;
     if (type === 'iframe') {
-      let parsed;
-      try { parsed = new URL(url); } catch {}
-      if (!parsed || (parsed.protocol !== 'https:' && parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost')) {
-        status.textContent = '自定义直播链接无效';
-        announce(title, '链接无效');
-        return null;
-      }
       const frame = document.createElement('iframe');
       frame.title = title;
+      frame.sandbox = 'allow-scripts allow-same-origin allow-presentation';
       frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
       frame.referrerPolicy = 'strict-origin-when-cross-origin';
-      frame.src = parsed.href;
+      frame.src = safeUrl;
       frame.addEventListener('load', () => {
         status.textContent = '';
         announce(title, '网页嵌入播放');
@@ -191,7 +207,7 @@
     announce(title, '正在连接');
     stage.append(video);
     if (type === 'flv' && window.flvjs?.isSupported()) {
-      flv = window.flvjs.createPlayer({type:'flv', isLive:true, url, cors:true, withCredentials:false});
+      flv = window.flvjs.createPlayer({type:'flv', isLive:true, url: safeUrl, cors:true, withCredentials:false});
       flv.on(window.flvjs.Events.ERROR, () => { status.textContent = title + ' 播放出错'; });
       flv.attachMediaElement(video);
       flv.load();
@@ -201,11 +217,11 @@
       hls.on(window.Hls.Events.ERROR, (_e, data) => {
         if (data?.fatal) status.textContent = title + ' 播放出错';
       });
-      hls.loadSource(url);
+      hls.loadSource(safeUrl);
       hls.attachMedia(video);
       video.play().catch(() => { status.textContent = '点击影厅开始播放'; });
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = url;
+    } else if (type === 'hls' && video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = safeUrl;
       video.play().catch(() => { status.textContent = '点击影厅开始播放'; });
     } else {
       status.textContent = '当前浏览器不支持该自定义流格式';
@@ -214,7 +230,14 @@
     return {
       applyVolume: syncVolume,
       activate() { syncVolume(); video.play().catch(() => {}); },
-      close() { hls?.destroy(); flv?.destroy(); video.remove(); }
+      close() {
+        hls?.destroy();
+        flv?.destroy();
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        video.remove();
+      }
     };
   }
   function chooseChinese(reason='language') {

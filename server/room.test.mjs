@@ -333,10 +333,11 @@ test('room admissions, arbitration, RTC, departure and restart', {timeout:18000}
   assert.equal((await (await watch('status')).json()).active,false);
   assert.equal((await watch('init?id='+stream.id)).status,410);
   const reclaimed=next(b.ws,e=>e.type==='seat'&&e.id===b.id);set(b,'A1',3);assert.equal((await reclaimed).seat,'A1');
-  // Reauthenticating in a second tab rotates its cookie but shares its logout group.
+  // Reauthenticating rotates its cookie (S10: prior token is deleted) while sharing its logout group.
   const rotate=await fetch(origin+'/api/login',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},
     body:JSON.stringify({roomId:id,name:'other tab',password:pw})});
   const firstCookie=cookie;
+  assert.equal((await (await fetch(origin+'/api/room',{headers:{cookie:firstCookie}})).json()).authenticated,false);
   cookie=rotate.headers.get('set-cookie').split(';')[0];
   const rotated=await client();
   const outsiderCookie=(await login(pw)).headers.get('set-cookie').split(';')[0];

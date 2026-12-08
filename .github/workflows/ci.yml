@@ -52,34 +52,9 @@ jobs:
             node --check "$file"
           done
 
-      # Run the 21 verified non-browser suites.
+      # Run the 25 verified non-browser suites.
       # Browser-driven suites (*-browser.test.mjs) require Chromium/WebGL.
       # Note: bili-audio-policy, bili-commentary, douyu-commentary, and commentary-browser
       # tests correspond to an unmerged historical commentary branch and are excluded here.
       - name: Run verified unit & server integration tests
-        run: |
-          node --test \
-            server/huya-live.test.mjs \
-            server/room.test.mjs \
-            server/room-admin.test.mjs \
-            server/setup-wizard.test.mjs \
-            server/tunnel.test.mjs \
-            server/voice-spatial.test.mjs \
-            server/huya-danmu.test.mjs \
-            server/seat-sight.test.mjs \
-            server/seat-physics.test.mjs \
-            server/surface-pings.test.mjs \
-            server/watch-channels.test.mjs \
-            server/prop-network.test.mjs \
-            server/room-chat.test.mjs \
-            server/commentary-align.test.mjs \
-            server/buffer-barrier.test.mjs \
-            server/playout-clock.test.mjs \
-            server/programme-clock.test.mjs \
-            server/player-name-labels.test.mjs \
-            server/movement.test.mjs \
-            server/webm-window.test.mjs \
-            server/pgl-live.test.mjs \
-            server/huya-programme.test.mjs \
-            server/bili-advent.test.mjs \
-            server/screen-share.test.mjs
+        run: npm test --prefix server

@@ -62,9 +62,9 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with **zero fron
 ### 影厅氛围与扩展能力 / Cinema & Immersion
 
 - **156 席暗光红丝绒巨幕影厅 / 156-Seat Velvet Auditorium**：浅弧 16:9 巨幕、三区动态银幕溢光、舞台地板实时银幕反射着色器、放映机体积光束、空气灰尘粒子与零依赖 WebGL2 MSAA + Bloom 后处理。
-- **持票选座与多人同步 / Ticketed Seating & Multiplayer Sync**：房内随机出票与抢座裁定、座位图（`B`）、角色移动/跳跃/蹲姿/欢呼/口型动作及穿戴装备全房同步。
-- **多路直播与独立房管 / Live Streams & Room Admin Controls**：内置多直播频道并支持**自定义直播源**（B 站直播间、HLS `.m3u8`、FLV 或 HTTPS `iframe` 嵌入），房主可通过密码解锁后台，在线**切台、踢出/全房禁麦成员、发布顶部公告、调整房间人数上限（1–50 人，需注意多人语音带宽）与修改房间密码**，同时支持放大观赛模式（`G`）。所有代码开源透明，支持按需私有化部署与二次开发。
-- **手机 / 触屏端适配与持续集成 / Touch Controls & CI**：在触屏设备上自动显示**使用道具**与**标点**虚拟按键，与桌面端键鼠操控保持一致；GitHub Actions 持续集成（`.github/workflows/ci.yml`）会在每次推送时自动执行语法检查与 21 组核心单元/服务端回归测试。
+- **持票选座与多人同步 / Ticketed Seating & Multiplayer Sync**：房内随机出票与抢座裁定、角色移动/跳跃/蹲姿/欢呼/口型动作及穿戴装备全房同步。
+- **多路直播与独立房管 / Live Streams & Room Admin Controls**：内置多直播频道并支持**自定义直播源**（B 站直播间、虎牙直播间、HLS `.m3u8`、FLV 或 HTTPS `iframe` 嵌入），房主可通过密码解锁后台，在线**切台、踢出/全房禁麦成员、发布顶部公告、调整房间人数上限（1–50 人，需注意多人语音带宽）与修改房间密码**，同时支持放大观赛模式（`G`）。所有代码开源透明，支持按需私有化部署与二次开发。
+- **手机 / 触屏端适配与持续集成 / Touch Controls & CI**：在触屏设备上自动显示**使用道具**与**标点**虚拟按键，与桌面端键鼠操控保持一致；GitHub Actions 持续集成（`.github/workflows/ci.yml`）会在每次推送时自动执行语法检查与 25 组核心单元/服务端回归测试。
 - **趣味观赛道具 / Interactive Spectator Props**：
   - **应援灯牌 & 自定义画板**：举牌时本地动态点光源实时照亮本人与邻座；
   - **手电筒（左键开关）**：真实 `SpotLight` + 体积光锥，全房可见光束与照亮区域；
@@ -82,7 +82,6 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with **zero fron
 | `鼠标中键 / MMB` | 银幕与场景表面实时标点（支持放大模式） / Ping Screen & Surface |
 | `Enter` | 打开房间留言板（发送消息并同步划过直播弹幕） / Room Chat & Danmaku |
 | `Tab` | 打开物品栏与背包 / Inventory |
-| `B` | 打开影厅座位图 / Seat Map |
 | `V` / `H` | 切换视角 / 欢呼 / Camera & Cheer |
 | `鼠标左键 / LMB` | 使用手持道具（手电筒开关、第一人称望远镜变焦、举牌/看票） |
 
@@ -95,7 +94,8 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with **zero fron
 2. 解压后双击 **`启动观赛影厅.bat`**，在终端选择开房模式：
    - **输入 `1`（推荐 · 免费公网一键开房）**：首次运行会自动从国内镜像加速下载 `cloudflared` 到 `runtime/` 目录（实时显示进度条），并以 `HTTP/2 + IPv4` 国内优化线路自动开启 HTTPS 临时穿透域名——**无需域名、无需公网 IP，异地朋友直接打开链接即可开麦观赛**；
    - **输入 `2`（公网 IP / 自有域名）**：适合已配置路由器端口转发或 HTTPS 反代的用户（注：浏览器在纯 HTTP 公网 IP 下无法开启麦克风）。
-3. 首次启动自动打开网页向导 **`/setup`**，填写房间号、密码与管理员口令即可开房；内置国内高可用多节点 STUN（小米/QQ/B站/Cloudflare），海外部署时国内好友语音也能高概率 P2P 直连。
+   - **输入 `3`（Cloudflare 固定隧道 Token）**：Zero Trust 免费账户即可创建，域名固定且不受临时隧道 429 限流影响。
+3. 首次启动自动打开带一次性安全令牌的网页向导 **`/setup?token=...`**，填写房间号、密码与管理员口令即可开房；初始化完成后通过启动日志或 `data/host-token` 链接进入 **`/setup`** 服务端管理后台。内置国内高可用多节点 STUN（小米/QQ/B站/Cloudflare），海外部署时国内好友语音也能高概率 P2P 直连。B 站服务端 `SESSDATA` 在落盘时使用由房间密钥派生的密钥进行 AES-256-GCM 加密保存（权限 `0600`），绝不下发至浏览器。
 
 ### 方式二：Linux 服务器一行命令部署（支持自动 HTTPS / One-Line Installer）
 
@@ -130,8 +130,10 @@ powershell -File server/start-room.ps1
 ## 测试 / Tests
 
 ```bash
-node --test server/huya-live.test.mjs server/room.test.mjs server/room-admin.test.mjs server/voice-spatial.test.mjs server/huya-danmu.test.mjs server/seat-sight.test.mjs server/seat-physics.test.mjs server/surface-pings.test.mjs server/watch-channels.test.mjs server/prop-network.test.mjs server/room-chat.test.mjs
+npm test --prefix server
 ```
+
+> 共包含 25 组非浏览器单元与服务端集成测试（与 `.github/workflows/ci.yml` 保持一致）。
 
 ---
 
@@ -180,4 +182,4 @@ node --test server/huya-live.test.mjs server/room.test.mjs server/room-admin.tes
 ## 更新日志与开源协议 / Changelog & License
 
 - 版本更新记录见 [CHANGELOG.md](CHANGELOG.md)（每次发版均会同步附带当次更新详情到 GitHub Releases）。
-- 本项目原创代码基于 [MIT License](LICENSE) 开源；引用的第三方开源库与开放许可素材遵循其各自协议，非开源商业游戏资产与战队商标权归各自权利人所有（详见上文声明）。
+- **MIT 协议仅覆盖 WatchParty-3D 原创代码**：[MIT License](LICENSE) 仅适用于本项目原创编写的代码；第三方开源依赖遵循其各自协议（见 `vendor/` 与 `server/*LICENSE*`），而仓库中用于技术演示的商业游戏 3D 模型（`assets/cinema/semibot.bin` 等）及电竞战队商标/队徽（`assets/tickets/`、`assets/jerseys/`）**不属于 MIT 或 CC0 授权范围**，版权归各自权利人所有（详见上文「第三方素材声明与免责说明」）。

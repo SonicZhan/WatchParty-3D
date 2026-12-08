@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { once } from 'node:events';
-import { randomInt, randomUUID, scrypt } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -44,12 +44,55 @@ export async function runSetupServer({
   root,
   defaultPublicOrigin = null,
   defaultCapacity = 12,
+  setupToken = null,
 }) {
   const setupHtml = await readFile(path.join(root, 'setup.html'), 'utf8');
+  const screenShareJs = await readFile(path.join(root, 'screen-share.js'));
   const suggestedRoomId = String(randomInt(10000000, 100000000));
+  const token = (typeof setupToken === 'string' && setupToken.trim())
+    ? setupToken.trim()
+    : (process.env.ROOM_SETUP_TOKEN?.trim() || randomBytes(24).toString('base64url'));
+  const expectedTokenHash = createHash('sha256').update(token).digest();
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+  const tokenFile = path.join(dataDir, 'setup-token');
+  await atomicWrite(tokenFile, token + '\n', 0o600);
+
   let completed = false;
+  let configuring = false;
   let resolveDone;
   const donePromise = new Promise(resolve => { resolveDone = resolve; });
+  const attempts = new Map();
+  let totalAttempts = { count: 0, until: 0 };
+
+  const hostOK = req => {
+    const h = req.headers.host;
+    if (!h || /[\s\p{Cc}\p{Cf}]/u.test(h)) return false;
+    if (h === `127.0.0.1:${port}` || h === `localhost:${port}` || (defaultPublicOrigin && h === new URL(defaultPublicOrigin).host)) {
+      return true;
+    }
+    return host === '0.0.0.0' && !defaultPublicOrigin;
+  };
+  const originOK = (req, required = false) => {
+    const origin = req.headers.origin;
+    if (!origin) return !required;
+    if (origin === defaultPublicOrigin || origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`) {
+      return true;
+    }
+    if (host === '0.0.0.0' && !defaultPublicOrigin) {
+      try {
+        const parsed = new URL(origin);
+        return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host === req.headers.host;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+  const verifyToken = candidate => {
+    if (typeof candidate !== 'string' || !candidate) return false;
+    const digest = createHash('sha256').update(candidate.trim()).digest();
+    return digest.length === expectedTokenHash.length && timingSafeEqual(digest, expectedTokenHash);
+  };
 
   const reply = (res, status, obj) => {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -61,6 +104,7 @@ export async function runSetupServer({
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     try {
+      if (!hostOK(req)) return reply(res, 403, { error: 'invalid_host' });
       const url = new URL(req.url, 'http://localhost');
       const route = url.pathname;
       if (req.method === 'GET' && route === '/api/health') {
@@ -70,6 +114,7 @@ export async function runSetupServer({
         return reply(res, 200, {
           ok: true,
           needsSetup: true,
+          tokenRequired: true,
           suggestedRoomId,
           defaultCapacity,
           port,
@@ -79,78 +124,117 @@ export async function runSetupServer({
       if (req.method === 'GET' && route === '/api/room') {
         return reply(res, 503, { error: 'setup_required', setupUrl: '/setup' });
       }
+      if (req.method === 'GET' && route === '/screen-share.js') {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'content-length': screenShareJs.length, 'cache-control': 'no-cache' });
+        return res.end(screenShareJs);
+      }
       if (req.method === 'POST' && route === '/api/setup/complete') {
-        if (completed) return reply(res, 409, { error: 'already_configured', message: '已完成初始化，正在启动服务' });
+        if (!originOK(req, true)) return reply(res, 403, { error: 'invalid_origin' });
+        if (completed || configuring) {
+          return reply(res, 409, { error: 'already_configured', message: '正在或已完成初始化，请稍候' });
+        }
         if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
           return reply(res, 415, { error: 'invalid_content_type' });
         }
-        const data = await readBody(req);
-        const roomId = typeof data?.roomId === 'string' ? data.roomId.trim() : '';
-        if (!/^[0-9]{6,12}$/.test(roomId)) {
-          return reply(res, 400, { error: 'invalid_room_id', message: '房间号必须为 6 至 12 位数字' });
-        }
-        const roomPassword = typeof data?.roomPassword === 'string' ? data.roomPassword : '';
-        if (roomPassword.length < 8 || Buffer.byteLength(roomPassword) > 256) {
-          return reply(res, 400, { error: 'invalid_room_password', message: '房间密码至少需要 8 个字符' });
-        }
-        const adminPassword = typeof data?.adminPassword === 'string' ? data.adminPassword : '';
-        if (adminPassword.length < 6 || Buffer.byteLength(adminPassword) > 256) {
-          return reply(res, 400, { error: 'invalid_admin_password', message: '管理员密码至少需要 6 个字符' });
-        }
-        const capNum = Number(data?.capacity);
-        if (!Number.isInteger(capNum) || capNum < 1 || capNum > 50) {
-          return reply(res, 400, { error: 'invalid_capacity', message: '人数上限必须为 1 至 50 的整数' });
-        }
-        const channel = channels.has(data?.channel) ? data.channel : 'huya';
-        let customStream = null;
-        if (channel === 'custom') {
-          customStream = validateCustomStream(data?.customStream);
-          if (!customStream) {
-            return reply(res, 400, { error: 'invalid_custom_stream', message: '自定义直播源格式或地址无效' });
+        configuring = true;
+        try {
+          const ip = String(req.socket?.remoteAddress || 'unknown');
+          const now = Date.now();
+          if (!attempts.has(ip) && attempts.size >= 1024) {
+            for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
+            if (attempts.size >= 1024) return reply(res, 429, { error: 'rate_limited', message: '尝试过于频繁，请 1 分钟后再试' });
           }
-        }
-        const showName = cleanText(data?.showName, 80) || '好友私人观赛厅';
-        let publicOrigin = defaultPublicOrigin || null;
-        const rawPublicUrl = typeof data?.publicUrl === 'string' ? data.publicUrl.trim() : '';
-        if (rawPublicUrl) {
-          let parsedUrl;
-          try { parsedUrl = new URL(rawPublicUrl); } catch {}
-          if (!parsedUrl || parsedUrl.protocol !== 'https:') {
-            return reply(res, 400, { error: 'invalid_public_url', message: '公网地址必须以 https:// 开头' });
+          let entry = attempts.get(ip);
+          if (!entry || entry.until <= now) {
+            entry = { count: 0, until: now + 60_000 };
+            attempts.set(ip, entry);
           }
-          publicOrigin = parsedUrl.origin;
+          if (totalAttempts.until <= now) totalAttempts = { count: 0, until: now + 60_000 };
+          if (entry.count >= 6 || totalAttempts.count >= 30) {
+            return reply(res, 429, { error: 'rate_limited', message: '令牌尝试过于频繁，请 1 分钟后再试' });
+          }
+          const data = await readBody(req);
+          const candidateToken = typeof data?.setupToken === 'string'
+            ? data.setupToken
+            : (typeof req.headers['x-setup-token'] === 'string' ? req.headers['x-setup-token'] : '');
+          if (!verifyToken(candidateToken)) {
+            entry.count++;
+            totalAttempts.count++;
+            return reply(res, 403, {
+              error: 'invalid_setup_token',
+              message: '初始化令牌无效或缺失，请从服务端终端日志或 data/setup-token 获取',
+            });
+          }
+          const roomId = typeof data?.roomId === 'string' ? data.roomId.trim() : '';
+          if (!/^[0-9]{6,12}$/.test(roomId)) {
+            return reply(res, 400, { error: 'invalid_room_id', message: '房间号必须为 6 至 12 位数字' });
+          }
+          const roomPassword = typeof data?.roomPassword === 'string' ? data.roomPassword : '';
+          if (roomPassword.length < 8 || Buffer.byteLength(roomPassword) > 256) {
+            return reply(res, 400, { error: 'invalid_room_password', message: '房间密码至少需要 8 个字符' });
+          }
+          const adminPassword = typeof data?.adminPassword === 'string' ? data.adminPassword : '';
+          if (adminPassword.length < 6 || Buffer.byteLength(adminPassword) > 256) {
+            return reply(res, 400, { error: 'invalid_admin_password', message: '管理员密码至少需要 6 个字符' });
+          }
+          const capNum = Number(data?.capacity);
+          if (!Number.isInteger(capNum) || capNum < 1 || capNum > 50) {
+            return reply(res, 400, { error: 'invalid_capacity', message: '人数上限必须为 1 至 50 的整数' });
+          }
+          const channel = channels.has(data?.channel) ? data.channel : 'huya';
+          let customStream = null;
+          if (channel === 'custom') {
+            customStream = validateCustomStream(data?.customStream);
+            if (!customStream) {
+              return reply(res, 400, { error: 'invalid_custom_stream', message: '自定义直播源格式或地址无效' });
+            }
+          }
+          const showName = cleanText(data?.showName, 80) || '好友私人观赛厅';
+          let publicOrigin = defaultPublicOrigin || null;
+          const rawPublicUrl = typeof data?.publicUrl === 'string' ? data.publicUrl.trim() : '';
+          if (rawPublicUrl) {
+            let parsedUrl;
+            try { parsedUrl = new URL(rawPublicUrl); } catch {}
+            if (!parsedUrl || parsedUrl.protocol !== 'https:') {
+              return reply(res, 400, { error: 'invalid_public_url', message: '公网地址必须以 https:// 开头' });
+            }
+            publicOrigin = parsedUrl.origin;
+          }
+
+          await mkdir(dataDir, { recursive: true, mode: 0o700 });
+          const salt = randomBytes(16).toString('hex');
+          const hash = (await derive(roomPassword, salt, 32)).toString('hex');
+          const persistPublicOrigin = publicOrigin && !publicOrigin.endsWith('.trycloudflare.com') ? publicOrigin : null;
+          const roomPayload = {
+            version: 1,
+            id: roomId,
+            salt,
+            hash,
+            capacity: capNum,
+            ...(persistPublicOrigin ? { publicOrigin: persistPublicOrigin } : {}),
+          };
+          await atomicWrite(path.join(dataDir, 'room.json'), JSON.stringify(roomPayload), 0o600);
+          await atomicWrite(path.join(dataDir, 'admin-password'), adminPassword + '\n', 0o600);
+          const channelPayload = customStream ? { channel, customStream } : { channel };
+          await atomicWrite(path.join(dataDir, 'channel.json'), JSON.stringify(channelPayload), 0o600);
+          await atomicWrite(path.join(dataDir, 'show.json'), JSON.stringify({ showName, showNumber: '001' }), 0o600);
+          await unlink(tokenFile).catch(() => {});
+
+          completed = true;
+          reply(res, 200, {
+            ok: true,
+            roomId,
+            roomPath: '/r/' + roomId + '/',
+            publicUrl: publicOrigin || '',
+          });
+          setImmediate(() => {
+            server.close(() => resolveDone(roomPayload));
+            server.closeAllConnections();
+          });
+          return;
+        } finally {
+          if (!completed) configuring = false;
         }
-
-        await mkdir(dataDir, { recursive: true, mode: 0o700 });
-        const salt = (await import('node:crypto')).randomBytes(16).toString('hex');
-        const hash = (await derive(roomPassword, salt, 32)).toString('hex');
-        const persistPublicOrigin = publicOrigin && !publicOrigin.endsWith('.trycloudflare.com') ? publicOrigin : null;
-        const roomPayload = {
-          version: 1,
-          id: roomId,
-          salt,
-          hash,
-          capacity: capNum,
-          ...(persistPublicOrigin ? { publicOrigin: persistPublicOrigin } : {}),
-        };
-        await atomicWrite(path.join(dataDir, 'room.json'), JSON.stringify(roomPayload), 0o600);
-        await atomicWrite(path.join(dataDir, 'admin-password'), adminPassword + '\n', 0o600);
-        const channelPayload = customStream ? { channel, customStream } : { channel };
-        await atomicWrite(path.join(dataDir, 'channel.json'), JSON.stringify(channelPayload), 0o600);
-        await atomicWrite(path.join(dataDir, 'show.json'), JSON.stringify({ showName, showNumber: '001' }), 0o600);
-
-        completed = true;
-        reply(res, 200, {
-          ok: true,
-          roomId,
-          roomPath: '/r/' + roomId + '/',
-          publicUrl: publicOrigin || '',
-        });
-        setImmediate(() => {
-          server.close(() => resolveDone(roomPayload));
-          server.closeAllConnections();
-        });
-        return;
       }
       if (req.method === 'GET' && (route === '/' || route === '/setup' || /^\/r\/[0-9]{6,12}\/?$/.test(route))) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
@@ -163,9 +247,14 @@ export async function runSetupServer({
       }
     }
   });
+  server.headersTimeout = 10000;
+  server.requestTimeout = 15000;
+  server.maxHeadersCount = 50;
 
+  const displayHost = host === '0.0.0.0' ? '127.0.0.1' : host;
   server.listen(port, host, () => {
-    console.log(`WatchParty-3D setup wizard listening on http://${host}:${port}/setup`);
+    console.log(`WatchParty-3D setup wizard listening on http://${displayHost}:${port}/setup?token=${token}`);
+    console.log(`Setup token also saved to ${tokenFile}`);
   });
   await Promise.race([
     once(server, 'listening'),

@@ -1,11 +1,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {EventEmitter} from 'node:events';
+import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import os from 'node:os';import path from 'node:path';
 import {
   clearBiliSession,
+  createBiliDanmu,
+  createBiliStreamResolver,
   extractSessdata,
   getBiliSessionStatus,
+  reencryptBiliSession,
   resolveBiliAdvent,
   resolveBiliStream,
   saveBiliSession,
@@ -70,4 +74,92 @@ test('extractSessdata, saveBiliSession, getBiliSessionStatus, clearBiliSession, 
 
   await clearBiliSession(dir);
   assert.deepEqual(await getBiliSessionStatus(dir), { configured: false, uname: '', updatedAt: null });
+});
+
+test('S15 encrypted SESSDATA at rest, S13 caching/coalescing, and S14 SSE cleanup', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'bili-sec-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const secret1 = Buffer.from('secret-key-one-0123456789abcdef01', 'utf8');
+  const secret2 = Buffer.from('secret-key-two-0123456789abcdef02', 'utf8');
+  await saveBiliSession(dir, 'SESSDATA=ultra_secret_token_42', { uname: 'EncUser', secret: secret1 });
+  const disk = await readFile(path.join(dir, 'bili-auth', 'session.json'), 'utf8');
+  assert.equal(disk.includes('ultra_secret_token_42'), false, 'plaintext SESSDATA must not be stored on disk');
+  assert.match(disk, /aes-256-gcm/);
+
+  assert.equal((await getBiliSessionStatus(dir, { secret: secret1 })).configured, true);
+  assert.equal((await getBiliSessionStatus(dir, { secret: secret2 })).configured, false);
+
+  assert.equal(await reencryptBiliSession(dir, secret1, secret2), true);
+  assert.equal((await getBiliSessionStatus(dir, { secret: secret2 })).configured, true);
+
+  // S13: TTL caching + concurrent request coalescing
+  let upstreamCalls = 0;
+  let clockNow = 1000;
+  const resolver = createBiliStreamResolver({
+    dataDir: dir,
+    ttlMs: 12_000,
+    now: () => clockNow,
+    getSecret: () => secret2,
+    fetcher: async () => {
+      upstreamCalls++;
+      await new Promise(r => setTimeout(r, 20));
+      return {
+        ok: true,
+        json: async () => ({
+          code: 0,
+          data: {
+            live_status: 1,
+            playurl_info: { playurl: { stream: [{ protocol_name: 'http_hls', format: [{ format_name: 'fmp4', codec: [{ codec_name: 'avc', current_qn: 10000, base_url: '/live/cached.m3u8', url_info: [{ host: 'https://cdn.bilivideo.com', extra: '' }] }] }] }] } },
+          },
+        }),
+      };
+    },
+  });
+
+  const [r1, r2, r3] = await Promise.all([
+    resolver.resolveStream('21622811'),
+    resolver.resolveStream('21622811'),
+    resolver.resolveStream('21622811'),
+  ]);
+  assert.equal(upstreamCalls, 1, 'concurrent callers must coalesce into one upstream fetch');
+  assert.equal(r1.state, 'live');
+  assert.equal(r2.url, r1.url);
+  assert.equal(r3.url, r1.url);
+
+  clockNow += 5000;
+  await resolver.resolveStream('21622811');
+  assert.equal(upstreamCalls, 1, 'within TTL must use cached response');
+  clockNow += 10000;
+  await resolver.resolveStream('21622811');
+  assert.equal(upstreamCalls, 2, 'after TTL must refresh');
+
+  // S14: SSE revokeGroup & close() end streams and clean timers
+  const danmu = createBiliDanmu({
+    makeClient: () => ({
+      cookies: new Map(),
+      xapiSpi: async () => ({ data: { b_3: 'buvid' } }),
+      xliveGetDanmuInfo: async () => ({ data: { token: 't' } }),
+    }),
+    makeSocket: () => Object.assign(new EventEmitter(), { close() {} }),
+  });
+  const makeMockRes = () => {
+    const res = new EventEmitter();
+    res.destroyed = false;
+    res.writableEnded = false;
+    res.writableLength = 0;
+    res.writeHead = () => {};
+    res.write = () => {};
+    res.end = () => { res.writableEnded = true; };
+    return res;
+  };
+  const req1 = new EventEmitter(), res1 = makeMockRes();
+  const req2 = new EventEmitter(), res2 = makeMockRes();
+  danmu.route(req1, res1, { group: 'group-a', until: Date.now() + 60_000 });
+  danmu.route(req2, res2, { group: 'group-b', until: Date.now() + 60_000 });
+  danmu.revokeGroup('group-a');
+  assert.equal(res1.writableEnded, true);
+  assert.equal(res2.writableEnded, false);
+  danmu.close();
+  assert.equal(res2.writableEnded, true);
 });

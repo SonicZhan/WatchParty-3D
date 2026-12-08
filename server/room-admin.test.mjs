@@ -8,6 +8,15 @@ import path from 'node:path';
 import net from 'node:net';
 import {fileURLToPath} from 'node:url';
 import {WebSocket} from 'ws';
+import {validateCustomStream} from './room-admin.mjs';
+
+test('validateCustomStream blocks javascript: URLs and credentialed URLs (C1)', () => {
+  assert.equal(validateCustomStream({type:'iframe',url:'javascript://localhost/%0aalert(1)'}),null);
+  assert.equal(validateCustomStream({type:'iframe',url:'data://localhost/text/html,hi'}),null);
+  assert.equal(validateCustomStream({type:'hls',url:'https://user:pass@cdn.example.com/live.m3u8'}),null);
+  assert.equal(validateCustomStream({type:'iframe',url:'https://player.example.com/embed'})?.url,'https://player.example.com/embed');
+  assert.equal(validateCustomStream({type:'hls',url:'http://127.0.0.1:8080/live.m3u8'})?.url,'http://127.0.0.1:8080/live.m3u8');
+});
 
 test('admin changes reach every session and persist over reconnects, write failures and restart',{timeout:16000},async t=>{
   const dir=await mkdtemp(path.join(tmpdir(),'guansai-admin-test-'));
@@ -82,7 +91,9 @@ test('admin changes reach every session and persist over reconnects, write failu
   assert.equal((await post('admin/channel',{channel:'zh'},admin)).status,403);
   for(let i=0;i<6;i++)assert.equal((await post('admin/unlock',{password:'wrong'},viewer)).status,401);
   assert.equal((await post('admin/unlock',{password:adminPw},viewer)).status,429);
-  await login('fresh viewer');
+  // S12: logging into a fresh session from the same IP does NOT reset admin unlock rate limit
+  const freshViewerCookie=await login('fresh viewer');
+  assert.equal((await post('admin/unlock',{password:adminPw},freshViewerCookie)).status,429);
   await stop();await start();assert.equal(await channel(),stored);
   assert.equal((await post('admin/channel',{channel:'zh'},admin)).status,401);
   // Same account + browser after server restart retains admin via persistent HMAC cookie without re-entering password!
@@ -101,8 +112,10 @@ test('admin custom stream, member moderation, announcement, capacity, and passwo
   const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
   const origin='http://127.0.0.1:'+port, roomId='98765439', pw='room-mod-test', adminPw='mod-admin-secret';
   let child;const sockets=[];
-  async function start() {
-    const env={...process.env,ROOM_PORT:String(port),ROOM_DATA_DIR:dir,ROOM_PUBLIC_URL:'',ROOM_ID:roomId,ROOM_PASSWORD:pw,ROOM_ADMIN_PASSWORD:adminPw,ROOM_CAPACITY:'16'};
+  async function start(withEnvCapacity = true) {
+    const env={...process.env,ROOM_PORT:String(port),ROOM_DATA_DIR:dir,ROOM_PUBLIC_URL:'',ROOM_ID:roomId,ROOM_PASSWORD:pw,ROOM_ADMIN_PASSWORD:adminPw};
+    if(withEnvCapacity) env.ROOM_CAPACITY='16';
+    else delete env.ROOM_CAPACITY;
     child=spawn(process.execPath,[fileURLToPath(new URL('./room.mjs',import.meta.url))],{env,windowsHide:true});
     await Promise.race([once(child.stdout,'data'),once(child,'exit').then(()=>{throw Error('room failed to start');})]);
   }
@@ -150,10 +163,14 @@ test('admin custom stream, member moderation, announcement, capacity, and passwo
 
   assert.equal((await post('admin/unlock',{password:adminPw},adminCookie)).status,200);
   const hostWs=connect(adminCookie);
+  const hostWs2=connect(adminCookie);
   const guestWs=connect(guestCookie);
-  const [hostWelcome,guestWelcome]=await Promise.all([
+  const guestWs2=connect(guestCookie);
+  const [hostWelcome,hostWelcome2,guestWelcome,guestWelcome2]=await Promise.all([
     hostWs.nextMsg(m=>m.type==='welcome'),
-    guestWs.nextMsg(m=>m.type==='welcome')
+    hostWs2.nextMsg(m=>m.type==='welcome'),
+    guestWs.nextMsg(m=>m.type==='welcome'),
+    guestWs2.nextMsg(m=>m.type==='welcome')
   ]);
   const hostId=hostWelcome.selfId, guestId=guestWelcome.selfId;
 
@@ -186,24 +203,33 @@ test('admin custom stream, member moderation, announcement, capacity, and passwo
   assert.equal(relayed.data.length,36+1280);
 
   assert.equal((await post('admin/mute',{memberId:guestId,muted:true},adminCookie)).status,200);
-  await guestWs.nextMsg(m=>m.type==='admin-mute' && m.muted===true);
+  await Promise.all([
+    guestWs.nextMsg(m=>m.type==='admin-mute' && m.muted===true),
+    guestWs2.nextMsg(m=>m.type==='admin-mute' && m.muted===true)
+  ]);
   const binaryBefore=hostWs.messages.filter(m=>m.binary).length;
   guestWs.ws.send(pcmPacket);
   await new Promise(r=>setTimeout(r,120));
   assert.equal(hostWs.messages.filter(m=>m.binary).length,binaryBefore);
 
   assert.equal((await post('admin/mute',{all:true,muted:false},adminCookie)).status,200);
-  await guestWs.nextMsg(m=>m.type==='admin-mute' && m.muted===false);
+  await Promise.all([
+    guestWs.nextMsg(m=>m.type==='admin-mute' && m.muted===false),
+    guestWs2.nextMsg(m=>m.type==='admin-mute' && m.muted===false)
+  ]);
 
-  // Kick self rejected, kick guest closes with 4002 + revokes session
+  // S8: Kick self rejected across tabs; kick guest closes ALL tabs of guest's group with 4002 + revokes session
   assert.equal((await post('admin/kick',{memberId:hostId},adminCookie)).status,400);
-  const kickedClose=once(guestWs.ws,'close');
+  assert.equal((await post('admin/kick',{memberId:hostWelcome2.selfId},adminCookie)).status,400);
+  const kickedClose1=once(guestWs.ws,'close');
+  const kickedClose2=once(guestWs2.ws,'close');
   assert.equal((await post('admin/kick',{memberId:guestId},adminCookie)).status,200);
-  const [closeCode]=await kickedClose;
-  assert.equal(closeCode,4002);
+  const [[closeCode1],[closeCode2]]=await Promise.all([kickedClose1,kickedClose2]);
+  assert.equal(closeCode1,4002);
+  assert.equal(closeCode2,4002);
   assert.equal((await fetch(origin+'/api/admin/status',{headers:{cookie:guestCookie}})).status,401);
 
-  // Capacity update
+  // Capacity update (S16: persisted to room.json)
   assert.equal((await post('admin/capacity',{capacity:0},adminCookie)).status,400);
   assert.equal((await post('admin/capacity',{capacity:51},adminCookie)).status,400);
   assert.equal((await post('admin/capacity',{capacity:32},adminCookie)).status,200);
@@ -216,10 +242,11 @@ test('admin custom stream, member moderation, announcement, capacity, and passwo
   assert.equal((await login('after-old',pw)).status,401);
   assert.equal((await login('after-new','new-room-pass-2026')).status,200);
 
-  // Restart preserves custom bili stream & new password
-  await stop();await start();
+  // Restart without ROOM_CAPACITY env preserves custom bili stream, persisted capacity (32), & new password
+  await stop();await start(false);
   const afterRestart=await (await fetch(origin+'/api/room')).json();
   assert.equal(afterRestart.channel,'custom');
+  assert.equal(afterRestart.capacity,32);
   assert.equal(afterRestart.customStream.url,'21622811');
   assert.equal((await login('after-restart','new-room-pass-2026')).status,200);
 });

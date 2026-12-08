@@ -73,7 +73,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   let roomInfo, socket, selfId = '', intent = false, retry = 0, timer, counter = 0;
   let lastSend = 0, lastPose = null, listener = null, sourcePositions = new Map();
   let designTimer, nextDesignAt=0, pendingDesign;
-  let connectionEpoch = 0, lastPositionedAt = 0, lastRoster = '', listening = false;
+  let connectionEpoch = 0, authEpoch = 0, lastPositionedAt = 0, lastRoster = '', listening = false;
   let micStatus = {mode: 'off'};
   const skipMic = el('room-skip-mic');
   const micGuide = el('room-mic-guide'), micGuideSub = el('room-mic-guide-sub');
@@ -177,6 +177,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   async function attemptAutoLogin(info, autoRoom) {
     const rememberedName = info.rememberedName;
     if (!rememberedName || !autoRoom) return false;
+    const epoch = ++authEpoch;
     const hideIP = Boolean(autoRoom.hideIP && voice.supportsIPPrivacy);
     const {team, avatarColor} = settings.get();
     const teamName = team && team !== '' ? team : 'none';
@@ -194,14 +195,16 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         avatarColor
       })
     });
+    if (epoch !== authEpoch || leavingPage) return false;
     if (!response.ok) {
       if (response.status === 401) clearAutoRoom(info.roomId);
       return false;
     }
     const payload = await response.json().catch(() => ({}));
+    if (epoch !== authEpoch || leavingPage) return false;
     if (hideIP && payload.hideIP !== true) return false;
     const verified = await discover();
-    if (!verified.authenticated) return false;
+    if (epoch !== authEpoch || leavingPage || !verified.authenticated) return false;
     requirePrivacy = hideIP;
     try {
       sessionStorage.setItem('cinema-joined-' + info.roomId, hideIP ? 'private' : '1');
@@ -212,7 +215,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     if (savedMic === 'open-muted') voice.setMode('open', {startMuted: true});
     else if (savedMic === 'open' || savedMic === 'ptt' || savedMic === 'off') voice.setMode(savedMic);
     else voice.setMode('off');
-    if (!leavingPage) {
+    if (!leavingPage && epoch === authEpoch) {
       intent = true;
       connect();
       notify('欢迎回来，' + rememberedName);
@@ -583,6 +586,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   }
   function stopScreenShareClient(notifyServer = true) {
     const activeSid = ssPublisherSessionId;
+    const activePeerId = selfId;
     if (ssPublisher) {
       ssPublisher.stop();
       ssPublisher = null;
@@ -590,11 +594,11 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     ssPublisherSessionId = '';
     if (syncedVideo) delete syncedVideo.dataset.localPreview;
     if (notifyServer && activeSid) {
-      if (selfId) send({ type: 'screen-share-stop', sessionId: activeSid });
+      if (activePeerId) send({ type: 'screen-share-stop', sessionId: activeSid });
       fetch('/api/screen-share/stop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: activeSid }),
+        body: JSON.stringify({ sessionId: activeSid, ...(activePeerId ? { peerId: activePeerId } : {}) }),
       }).catch(() => {});
     }
   }
@@ -732,6 +736,9 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       setScreenShareMsg('屏幕共享模块未就绪，请刷新页面后重试', true);
       return;
     }
+    const startEpoch = connectionEpoch;
+    const startSelfId = selfId;
+    const isStale = () => leavingPage || connectionEpoch !== startEpoch || selfId !== startSelfId;
     ssBusy = true;
     renderScreenShareUI();
     let stream = null;
@@ -743,23 +750,37 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         }
         await unlockScreenShare(pw);
         if (ssPwInput) ssPwInput.value = '';
+        if (isStale()) return;
       }
       const curSettings = settings?.get() || {};
       const preset = curSettings.screenPreset || '1080p30';
       const qualityMode = curSettings.screenQualityMode || 'detail';
       setScreenShareMsg('请在浏览器弹窗中选择要共享的屏幕、窗口或标签页…');
       stream = await window.captureDisplayMedia({ includeAudio: ssAudioCheck?.checked !== false, preset });
+      if (isStale()) return;
       const reqBw = Math.min(ssConfig.maxBandwidthMbps, curSettings.screenBandwidthMbps || 15);
       const reqBr = Math.min(ssConfig.maxBitrateMbps, curSettings.screenBitrateMbps || 2.5);
       const startRes = await fetch('/api/screen-share/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          peerId: startSelfId,
           maxBandwidthMbps: Math.max(7.5, reqBw),
           maxBitrateMbps: Math.max(1.5, reqBr),
         }),
       });
       const data = await startRes.json().catch(() => ({}));
+      if (isStale()) {
+        if (startRes.ok && data?.state?.sessionId) {
+          fetch('/api/screen-share/stop', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId: data.state.sessionId, peerId: startSelfId }),
+            keepalive: true,
+          }).catch(() => {});
+        }
+        return;
+      }
       if (!startRes.ok) {
         if (startRes.status === 403) ssUnlocked = false;
         throw new Error(data.message || '无法发起屏幕共享');
@@ -835,7 +856,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     renderScreenShareUI();
   });
   function applyRoomChannel(channel, customStream = null) {
-    if (!['zh','en','huya','bili1883358196','custom'].includes(channel)) return;
+    if (!['zh','zh-official','en','huya','bili1883358196','custom'].includes(channel)) return;
     const nextSig = channel === 'custom' && customStream ? JSON.stringify(customStream) : '';
     const prevSig = window.cinemaRoomChannel === 'custom' && window.cinemaCustomStream ? JSON.stringify(window.cinemaCustomStream) : '';
     if (channel === window.cinemaRoomChannel && nextSig === prevSig) return;
@@ -850,6 +871,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         // A shared browser cookie may have changed in another tab. Never negotiate
         // a direct connection if this tab joined with IP privacy enabled.
         intent = false;
+        voice.setMode('off');
         socket.close();
         hideInput.checked = true;
         status('无法确认 IP 隐私保护。请刷新页面，保持勾选后重新入房。');
@@ -1050,6 +1072,9 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   }
   function connect() {
     const token = ++connectionEpoch;
+    const prevSocket = socket;
+    socket = null;
+    prevSocket?.close();
     const url = new URL('/ws', location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(url);
@@ -1057,8 +1082,11 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     socket = ws;
     ws.onmessage = e => {
       if (token !== connectionEpoch) return;
-      if (typeof e.data === 'string') receive(JSON.parse(e.data));
-      else if (selfId) voice.handlePcm(e.data);
+      if (typeof e.data === 'string') {
+        let msg;
+        try { msg = JSON.parse(e.data); } catch { return; }
+        receive(msg);
+      } else if (selfId) voice.handlePcm(e.data);
     };
     ws.onclose = async () => {
       if (token !== connectionEpoch) return;
@@ -1077,7 +1105,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
           return;
         }
         if (info.count >= info.capacity) {
-          intent = false; status('房间已满，请稍后再试。'); show(); return;
+          intent = false; voice.setMode('off'); status('房间已满，请稍后再试。'); show(); return;
         }
       } catch { /* The host can be restarting. */ }
       if (intent && token === connectionEpoch) timer = setTimeout(connect, Math.min(10000, 450 * 2 ** Math.min(5,retry++)));
@@ -1096,9 +1124,11 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     e.preventDefault();
     if (el('join-room').disabled) return;
     el('join-room').disabled = true;
+    const epoch = ++authEpoch;
     voice.resumeAudio();
     try {
       const info = await discover();
+      if (epoch !== authEpoch || leavingPage) return;
       const name = el('room-name-input').value.trim();
       const viewerId = getViewerId();
       const autoLogin = el('room-remember').checked;
@@ -1149,13 +1179,11 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         try { localStorage.removeItem('cinema-hide-ip'); } catch {}
       }
       await prepareAdmissionMic(info.roomId);
-      if (leavingPage) return;
+      if (leavingPage || epoch !== authEpoch) return;
       status('正在进入…');
       intent = true;
       clearTimeout(timer);
-      const old = socket;
       connect();
-      old?.close();
     } catch (error) {status(error.message);} finally {el('join-room').disabled=false;}
   });
   el('room-menu').onclick = el('room-people').onclick = openMenu;
@@ -1177,9 +1205,12 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   });
   el('room-close').onclick = () => dialog.close();
   el('leave-room').onclick = async () => {
-    intent=false; connectionEpoch++;
+    const leaveBtn = el('leave-room');
+    if (leaveBtn.disabled) return;
+    leaveBtn.disabled = true;
+    intent=false; authEpoch++; connectionEpoch++;
     clearAutoRoom(roomInfo?.roomId);
-    try {sessionStorage.removeItem('cinema-joined-'+roomInfo.roomId);} catch {}
+    try {sessionStorage.removeItem('cinema-joined-'+roomInfo?.roomId);} catch {}
     syncCancelAutoLoginButton();
     clearTimeout(timer); socket?.close(); socket=null;
     voice.setMode('off'); reset();
@@ -1188,6 +1219,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       if (!res.ok) throw Error();
       status('已离开房间。'); dialog.close();
     } catch { status('已断开联机。服务器暂时无法确认退出登录。'); }
+    finally { leaveBtn.disabled = false; }
   };
   el('room-forget').onclick = async () => {
     const button=el('room-forget');
@@ -1321,6 +1353,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseTalk();});
   window.addEventListener('pagehide',()=>{
     leavingPage = true;
+    authEpoch++;
     stopScreenShareClient(true);
     stopScreenShareReceiver();
     micDecision?.(false);

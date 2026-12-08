@@ -80,6 +80,7 @@
       root.add(board);
 
       const casing = new THREE.Mesh(shellGeo, rim);
+      casing.name = 'board-casing';
       casing.castShadow = true;
       board.add(casing);
 

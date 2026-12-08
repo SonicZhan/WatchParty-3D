@@ -16,6 +16,7 @@ KEY = CERT.with_suffix(".key")
 TOKEN_PATH = re.compile(rb"/\.well-known/acme-challenge/([A-Za-z0-9_-]{1,128})")
 BACKEND_PORT = 41732
 MAX_CONNECTIONS = 128
+PROXY_PROTOCOL = os.environ.get("INGRESS_PROXY_PROTOCOL", "0") == "1"
 
 
 async def close(writer):
@@ -91,7 +92,14 @@ async def run():
 
     async def forward_room(reader, writer):
         try:
-            await relay(reader, writer, BACKEND_PORT)
+            prefix = b""
+            if PROXY_PROTOCOL:
+                peer = writer.get_extra_info("peername")
+                sock = writer.get_extra_info("sockname")
+                if peer and sock:
+                    proto = "TCP6" if ":" in peer[0] else "TCP4"
+                    prefix = f"PROXY {proto} {peer[0]} {sock[0]} {peer[1]} {sock[1]}\r\n".encode("ascii")
+            await relay(reader, writer, BACKEND_PORT, prefix)
         except (OSError, TimeoutError):
             pass
         finally:

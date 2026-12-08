@@ -1,9 +1,12 @@
 {
   "name": "guansai-room",
-  "version": "1.0.0",
+  "version": "1.2.1",
   "private": true,
   "type": "module",
   "engines": { "node": ">=22" },
-  "scripts": { "start": "node room.mjs" },
+  "scripts": {
+    "start": "node room.mjs",
+    "test": "node --test huya-live.test.mjs room.test.mjs room-admin.test.mjs setup-wizard.test.mjs tunnel.test.mjs voice-spatial.test.mjs huya-danmu.test.mjs seat-sight.test.mjs seat-physics.test.mjs surface-pings.test.mjs watch-channels.test.mjs prop-network.test.mjs room-chat.test.mjs commentary-align.test.mjs buffer-barrier.test.mjs playout-clock.test.mjs programme-clock.test.mjs player-name-labels.test.mjs movement.test.mjs webm-window.test.mjs pgl-live.test.mjs huya-programme.test.mjs bili-advent.test.mjs screen-share.test.mjs avatar-crouch.test.mjs"
+  },
   "dependencies": { "ws": "^8.18.0" }
 }

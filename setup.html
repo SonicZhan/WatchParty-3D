@@ -575,6 +575,11 @@
         <p class="hint">本页初始化完成后，随时访问 <code>http://127.0.0.1:<span id="port-hint">41732</span>/setup</code> 即可打开服务端管理后台。</p>
       </div>
 
+      <div id="setup-token-field" class="field">
+        <label for="setup-token">初始化安全令牌（启动器日志或 <code>data/setup-token</code>）</label>
+        <input id="setup-token" type="text" required autocomplete="off" placeholder="粘贴服务端启动日志输出的 token" />
+      </div>
+
       <div id="setup-bili-tip" class="warn-banner" hidden>
         <div>
           <strong>提示 · B站高清播放需要服务端登录态：</strong>B站对未登录观众默认限制低清画质。初始化进入管理后台后，可在「直播源与频道」填入您的 B 站 <code>SESSDATA</code>，即可为同房观众统一分发 1080P / 原画高清流（仅保存在本机服务端）。
@@ -613,12 +618,12 @@
         </svg>
       </div>
       <h1>服务端管理后台验证</h1>
-      <p class="sub">当前非本机直连访问，请输入管理员密码以管理房间 <span id="unlock-room-id"></span></p>
+      <p class="sub">请输入管理员密码（或使用服务端生成的一次性 <code>host-token</code> 链接）以管理房间 <span id="unlock-room-id"></span></p>
     </div>
     <form id="unlock-form">
       <div class="field">
-        <label for="unlock-password">管理员密码</label>
-        <input id="unlock-password" type="password" required autocomplete="current-password" placeholder="输入设置时配置的管理员密码" />
+        <label for="unlock-password">管理员密码或后台令牌</label>
+        <input id="unlock-password" type="password" required autocomplete="current-password" placeholder="输入管理员密码或 host-token" />
       </div>
       <div id="unlock-error" class="error" role="alert" hidden></div>
       <button id="unlock-submit" type="submit" class="btn-primary">解锁管理后台</button>
@@ -957,9 +962,9 @@
 
           <div class="row-2">
             <div class="field">
-              <label for="cfg-screen-password">客户端共享权限密码（至少 4 位，留空保存保留原密码）</label>
+              <label for="cfg-screen-password">客户端共享权限密码（至少 8 位，留空保存保留原密码）</label>
               <div class="input-group">
-                <input id="cfg-screen-password" type="text" maxlength="128" placeholder="输入新的共享密码（与入房/管理密码独立）" autocomplete="off" />
+                <input id="cfg-screen-password" type="text" minlength="8" maxlength="128" placeholder="输入新的共享密码（至少 8 位，与入房/管理密码独立）" autocomplete="off" />
                 <button id="gen-cfg-screen-password" type="button" class="btn-mini">随机</button>
                 <button id="clear-cfg-screen-password" type="button" class="btn-mini danger">清除</button>
               </div>
@@ -1017,6 +1022,13 @@
     let hostState = null;
     let pollTimer = null;
     let toastTimer = null;
+    let refreshSeq = 0;
+    let refreshAbort = null;
+    let hostScreenStarting = false;
+    const bootToken = new URLSearchParams(location.search).get('token') || '';
+    if (bootToken) {
+      try { history.replaceState(null, '', location.pathname); } catch {}
+    }
 
     function toast(text, kind = 'ok') {
       const box = $('toast');
@@ -1459,16 +1471,22 @@
     }
 
     $('btn-host-screen-start').onclick = async () => {
+      if (hostScreenStarting) return;
       if (!window.captureDisplayMedia || !window.createScreenSharePublisher) {
         toast('屏幕共享脚本未就绪，请刷新页面重试', 'error');
         return;
       }
+      hostScreenStarting = true;
+      const startBtn = $('btn-host-screen-start');
+      startBtn.disabled = true;
       let stream = null;
       const preset = $('cfg-host-screen-preset').value || '1080p30';
       const qualityMode = $('cfg-host-screen-quality').value || 'detail';
       try {
         stream = await window.captureDisplayMedia({ includeAudio: $('cfg-host-screen-audio').checked, preset });
       } catch (err) {
+        hostScreenStarting = false;
+        startBtn.disabled = false;
         toast(window.formatCaptureError ? window.formatCaptureError(err) : (err.message || '取消屏幕共享'), 'error');
         return;
       }
@@ -1483,6 +1501,10 @@
       wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(wsUrl);
       hostScreenWs = ws;
+      const releaseStartLock = () => {
+        hostScreenStarting = false;
+        startBtn.disabled = false;
+      };
       ws.onopen = () => {
         ws.send(JSON.stringify({
           type: 'host-screen-start',
@@ -1493,6 +1515,7 @@
       ws.onmessage = ev => {
         let m; try { m = JSON.parse(ev.data); } catch { return; }
         if (m.type === 'host-screen-started') {
+          releaseStartLock();
           if (!m.ok || !m.state) {
             cleanupHostScreenShare(false);
             toast(m.message || '启动共享失败', 'error');
@@ -1538,12 +1561,14 @@
         }
       };
       ws.onclose = () => {
+        releaseStartLock();
         if (hostScreenWs === ws) {
           cleanupHostScreenShare(false);
           refreshHostState().catch(() => {});
         }
       };
       ws.onerror = () => {
+        releaseStartLock();
         toast('屏幕共享信令连接失败', 'error');
         cleanupHostScreenShare(false);
       };
@@ -1598,8 +1623,20 @@
     });
 
     async function refreshHostState() {
-      const res = await fetch('/api/host/state', { cache: 'no-store' });
-      const data = await res.json();
+      const seq = ++refreshSeq;
+      refreshAbort?.abort();
+      const ctrl = new AbortController();
+      refreshAbort = ctrl;
+      let data;
+      try {
+        const res = await fetch('/api/host/state', { cache: 'no-store', signal: ctrl.signal });
+        if (seq !== refreshSeq) return false;
+        data = await res.json();
+      } catch (err) {
+        if (err?.name === 'AbortError' || seq !== refreshSeq) return false;
+        throw err;
+      }
+      if (seq !== refreshSeq) return false;
       if (!data.authorized) {
         $('host-console-view').hidden = true;
         $('host-unlock-view').hidden = false;
@@ -1652,6 +1689,9 @@
     };
     $('btn-remote-lock').onclick = async () => {
       try {
+        refreshSeq++;
+        refreshAbort?.abort();
+        cleanupHostScreenShare(true);
         await postJson('/api/host/lock', {});
         hostState = null;
         await refreshHostState();
@@ -1840,8 +1880,19 @@
       errBox.hidden = true;
       $('unlock-submit').disabled = true;
       try {
-        const res = await postJson('/api/host/unlock', { password: $('unlock-password').value });
+        const secretVal = $('unlock-password').value;
+        let res;
+        try {
+          res = await postJson('/api/host/unlock', { password: secretVal });
+        } catch (err) {
+          if (err?.status === 401 || err?.status === 503) {
+            res = await postJson('/api/host/unlock', { token: secretVal.trim() });
+          } else {
+            throw err;
+          }
+        }
         $('unlock-password').value = '';
+        refreshSeq++;
         hostState = res;
         $('host-unlock-view').hidden = true;
         $('host-console-view').hidden = false;
@@ -1883,6 +1934,10 @@
       if (statusData?.defaultCapacity) $('capacity').value = String(statusData.defaultCapacity);
       if (statusData?.port) $('port-hint').textContent = String(statusData.port);
       if (statusData?.publicUrl) $('public-url').value = statusData.publicUrl;
+      if (bootToken) {
+        $('setup-token').value = bootToken;
+        $('setup-token-field').hidden = true;
+      }
 
       let targetPath = '/';
       $('setup-form').addEventListener('submit', async e => {
@@ -1898,7 +1953,8 @@
         const showName = $('show-name').value.trim();
         const channel = $('channel').value;
         const publicUrl = $('public-url').value.trim();
-        const payload = { roomId, roomPassword, adminPassword, capacity, showName, channel, publicUrl };
+        const setupToken = $('setup-token').value.trim();
+        const payload = { setupToken, roomId, roomPassword, adminPassword, capacity, showName, channel, publicUrl };
         if (channel === 'custom') {
           payload.customStream = {
             type: $('custom-type').value,
@@ -1923,7 +1979,20 @@
           enterBtn.disabled = true;
           enterBtn.onclick = () => { location.assign(targetPath); };
           const openConsoleBtn = $('open-host-console');
-          openConsoleBtn.onclick = () => { refreshHostState().catch(() => location.reload()); };
+          openConsoleBtn.onclick = async () => {
+            try {
+              const unlocked = await postJson('/api/host/unlock', { password: adminPassword });
+              refreshSeq++;
+              hostState = unlocked;
+              $('setup-wizard-view').hidden = true;
+              $('host-unlock-view').hidden = true;
+              $('host-console-view').hidden = false;
+              document.body.classList.add('console-mode');
+              renderConsole();
+            } catch {
+              refreshHostState().catch(() => location.reload());
+            }
+          };
           const deadline = Date.now() + 12000;
           const poll = async () => {
             try {

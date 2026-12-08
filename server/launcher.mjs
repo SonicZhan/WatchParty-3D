@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -204,9 +205,14 @@ if (mode === '2' && !publicOrigin) {
   console.log('[提示] 纯 HTTP + 公网 IP 模式下浏览器出于安全限制无法开启麦克风；本机 127.0.0.1 或 HTTPS 反代可正常开麦。');
 }
 
+const setupToken = process.env.ROOM_SETUP_TOKEN?.trim() || randomBytes(24).toString('base64url');
+const hostToken = process.env.ROOM_HOST_TOKEN?.trim() || randomBytes(24).toString('base64url');
+
 const roomEnv = {
   ...process.env,
   ROOM_SETUP_MODE: '1',
+  ROOM_SETUP_TOKEN: setupToken,
+  ROOM_HOST_TOKEN: hostToken,
   ROOM_HOST: process.env.ROOM_HOST || roomHost,
   ROOM_PORT: String(port),
   ROOM_DATA_DIR: dataDir,
@@ -237,18 +243,19 @@ child.on('exit', code => {
 const ready = await waitForHealth(`http://127.0.0.1:${port}/api/health`, child);
 if (ready) {
   const roomFile = path.join(dataDir, 'room.json');
+  const needsSetup = !existsSync(roomFile);
   let targetPath = '/setup';
-  if (existsSync(roomFile)) {
+  if (!needsSetup) {
     try {
       const cfg = JSON.parse(readFileSync(roomFile, 'utf8'));
       if (cfg?.id) targetPath = `/r/${cfg.id}/`;
     } catch {}
   }
-  const setupUrl = `http://127.0.0.1:${port}/setup`;
+  const setupUrl = `http://127.0.0.1:${port}/setup?token=${needsSetup ? setupToken : hostToken}`;
   const localUrl = `http://127.0.0.1:${port}${targetPath}`;
   console.log('');
   console.log('====================================================');
-  console.log(`  房主后台管理页面 : ${setupUrl}`);
+  console.log(`  房主后台 / 向导入口 (含一次性令牌): ${setupUrl}`);
   if ((mode === '1' || mode === '3') && tunnel && publicOrigin) {
     console.log(`  朋友邀请地址 (HTTPS 可开麦): ${publicOrigin}${targetPath}`);
     console.log(`  房主本机入口               : ${localUrl}`);
@@ -264,5 +271,5 @@ if (ready) {
   }
   console.log('  关闭此窗口即可停止全部服务。');
   console.log('====================================================');
-  openBrowser(targetPath === '/setup' ? setupUrl : (publicOrigin ? `${publicOrigin}${targetPath}` : localUrl));
+  openBrowser(needsSetup ? setupUrl : (publicOrigin ? `${publicOrigin}${targetPath}` : localUrl));
 }

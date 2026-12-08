@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { validateCustomStream } from './room-admin.mjs';
@@ -6,7 +6,6 @@ import { extractSessdata, verifyBiliSession } from './bili-advent.mjs';
 
 const MAX_SAVED_STREAMS = 100;
 const HOST_COOKIE_TTL_SEC = 12 * 3600;
-const PROXY_HEADERS = ['cf-connecting-ip', 'x-forwarded-for', 'x-real-ip', 'forwarded'];
 
 async function optionalFile(filename) {
   try {
@@ -32,21 +31,6 @@ function cleanText(value, max) {
   if (typeof value !== 'string') return '';
   const text = value.normalize('NFKC').trim();
   return Array.from(text).length <= max && !/[\p{Cc}\p{Cf}]/u.test(text) ? text : '';
-}
-
-export function isDirectLocalhost(req, port) {
-  const remote = req?.socket?.remoteAddress || '';
-  if (remote !== '127.0.0.1' && remote !== '::1' && remote !== '::ffff:127.0.0.1') {
-    return false;
-  }
-  const host = String(req?.headers?.host || '').toLowerCase();
-  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) {
-    return false;
-  }
-  for (const header of PROXY_HEADERS) {
-    if (req?.headers?.[header] !== undefined) return false;
-  }
-  return true;
 }
 
 export async function createHostConsole({
@@ -84,13 +68,27 @@ export async function createHostConsole({
   saveBiliAuth,
   clearBiliAuth,
   screenShare = null,
+  hostToken = null,
+  getClientIp = req => String(req.socket?.remoteAddress || 'unknown'),
+  isSecureRequest = (req, originStr) => Boolean(originStr && (req.headers.origin === originStr || req.headers.host === new URL(originStr).host)),
 }) {
   const streamsFile = path.join(dataDir, 'streams.json');
   const huyaManualFile = path.join(dataDir, 'huya-live-url');
+  const hostTokenFile = path.join(dataDir, 'host-token');
   const cookieName = 'cinema_host_admin_' + (roomId || 'room');
+  const activeHostToken = (typeof hostToken === 'string' && hostToken.trim())
+    ? hostToken.trim()
+    : (process.env.ROOM_HOST_TOKEN?.trim() || randomBytes(24).toString('base64url'));
+  const expectedHostTokenHash = createHash('sha256').update(activeHostToken).digest();
+  await atomicWrite(hostTokenFile, activeHostToken + '\n', 0o600);
+
+  const fallbackKey = randomBytes(32);
+  let authEpoch = 1;
+  const hostSockets = new Set();
   let streams = [];
   let streamWrites = Promise.resolve();
-  let attempts = new Map();
+  let huyaManualWrites = Promise.resolve();
+  const attempts = new Map();
   let totalAttempts = { count: 0, until: 0 };
 
   try {
@@ -117,69 +115,111 @@ export async function createHostConsole({
   }
 
   function hostSigningKey() {
-    const base = admin.getPersistKey?.();
-    if (!base) return null;
-    return createHmac('sha256', base).update('cinema/host-console/v1/' + roomId).digest();
+    const base = admin.getPersistKey?.() || fallbackKey;
+    return createHmac('sha256', base).update('cinema/host-console/v2/' + roomId).digest();
   }
 
   function formatCookie(req, value, maxAgeSec) {
-    const publicOrigin = getPublicOrigin();
-    let secure = false;
-    if (publicOrigin) {
-      try {
-        const originHost = new URL(publicOrigin).host;
-        secure = req.headers.origin === publicOrigin || req.headers.host === originHost;
-      } catch {}
-    }
-    return `${cookieName}=${value}; Path=/api/host/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
+    const secure = isSecureRequest(req, getPublicOrigin());
+    return `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
   }
 
   function issueCookie(req, now = Date.now()) {
     const key = hostSigningKey();
-    if (!key) return '';
-    const payload = Buffer.from(JSON.stringify([roomId, now + HOST_COOKIE_TTL_SEC * 1000, randomUUID()])).toString('base64url');
+    const expiresAt = now + HOST_COOKIE_TTL_SEC * 1000;
+    const payload = Buffer.from(JSON.stringify([roomId, expiresAt, authEpoch, randomUUID()])).toString('base64url');
     const sig = createHmac('sha256', key).update(payload).digest().toString('base64url');
     return formatCookie(req, `${payload}.${sig}`, HOST_COOKIE_TTL_SEC);
   }
 
-  function hasValidRemoteCookie(req) {
+  function verifyAuth(req) {
     const key = hostSigningKey();
-    if (!key) return false;
     const prefix = `${cookieName}=`;
     const token = String(req.headers.cookie || '')
       .split(';')
       .map(s => s.trim())
       .find(s => s.startsWith(prefix))
       ?.slice(prefix.length);
-    if (!token || token.length > 700) return false;
+    if (!token || token.length > 700) return { ok: false };
     const parts = token.split('.');
-    if (parts.length !== 2 || !/^[A-Za-z0-9_-]{43}$/.test(parts[1])) return false;
+    if (parts.length !== 2 || !/^[A-Za-z0-9_-]{43}$/.test(parts[1])) return { ok: false };
     const mac = Buffer.from(parts[1], 'base64url');
     const expectedMac = createHmac('sha256', key).update(parts[0]).digest();
-    if (mac.length !== expectedMac.length || !timingSafeEqual(mac, expectedMac)) return false;
+    if (mac.length !== expectedMac.length || !timingSafeEqual(mac, expectedMac)) return { ok: false };
     try {
-      const [tokenRoom, expires] = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
-      return tokenRoom === roomId && Number(expires) > Date.now();
+      const [tokenRoom, expiresAt, epoch] = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+      if (tokenRoom !== roomId || !Number.isFinite(expiresAt) || expiresAt <= Date.now() || epoch !== authEpoch) {
+        return { ok: false };
+      }
+      return { ok: true, expiresAt, epoch };
     } catch {
-      return false;
+      return { ok: false };
     }
   }
 
   function isAuthorized(req) {
-    return isDirectLocalhost(req, port) || hasValidRemoteCookie(req);
+    return verifyAuth(req).ok;
   }
 
-  async function saveStreams(nextList) {
+  function verifyHostToken(candidate) {
+    if (typeof candidate !== 'string' || !candidate) return false;
+    const digest = createHash('sha256').update(candidate.trim()).digest();
+    return digest.length === expectedHostTokenHash.length && timingSafeEqual(digest, expectedHostTokenHash);
+  }
+
+  function exchangeTokenCookie(req, token) {
+    if (!verifyHostToken(token)) return '';
+    return issueCookie(req);
+  }
+
+  function registerHostSocket(ws) {
+    hostSockets.add(ws);
+  }
+
+  function unregisterHostSocket(ws) {
+    hostSockets.delete(ws);
+  }
+
+  function isEpochValid(epoch) {
+    return epoch === authEpoch;
+  }
+
+  function revokeHostAuth() {
+    authEpoch++;
+    for (const ws of [...hostSockets]) {
+      try { ws.close(4003, 'Host auth revoked'); } catch {}
+    }
+  }
+
+  async function mutateStreams(mutator) {
     const job = streamWrites.then(async () => {
-      await atomicWrite(streamsFile, JSON.stringify(nextList, null, 2), 0o600);
-      streams = nextList;
+      const { next, result } = mutator(streams);
+      if (next) {
+        await atomicWrite(streamsFile, JSON.stringify(next, null, 2), 0o600);
+        streams = next;
+      }
+      return result;
     });
     streamWrites = job.catch(() => {});
-    await job;
+    return await job;
+  }
+
+  async function writeHuyaManual(trimmed) {
+    const job = huyaManualWrites.then(async () => {
+      if (!trimmed) {
+        await unlink(huyaManualFile).catch(err => {
+          if (err.code !== 'ENOENT') throw err;
+        });
+        return '';
+      }
+      await atomicWrite(huyaManualFile, trimmed + '\n', 0o600);
+      return trimmed;
+    });
+    huyaManualWrites = job.catch(() => {});
+    return await job;
   }
 
   async function buildState(req, forceAuthorized = false) {
-    const localhost = isDirectLocalhost(req, port);
     if (!forceAuthorized && !isAuthorized(req)) {
       return {
         ok: true,
@@ -196,7 +236,7 @@ export async function createHostConsole({
     return {
       ok: true,
       authorized: true,
-      isLocalhost: localhost,
+      isLocalhost: false,
       adminConfigured: admin.managed,
       room: {
         id: roomId,
@@ -235,6 +275,7 @@ export async function createHostConsole({
     if (!originOK(req, true)) return reply(res, 403, { error: 'invalid_origin' });
 
     if (routePath === '/api/host/lock') {
+      revokeHostAuth();
       res.setHeader('Set-Cookie', formatCookie(req, '', 0));
       return reply(res, 200, { ok: true });
     }
@@ -244,10 +285,14 @@ export async function createHostConsole({
     const data = await body(req);
 
     if (routePath === '/api/host/unlock') {
-      if (!admin.managed) return reply(res, 503, { error: 'admin_unavailable', message: '未配置管理员密码，仅限本机 127.0.0.1 管理' });
-      const ip = String(req.socket?.remoteAddress || 'unknown');
+      const ip = getClientIp(req);
       const now = Date.now();
-      if (!attempts.has(ip) && attempts.size >= 1024) attempts = new Map();
+      if (!attempts.has(ip) && attempts.size >= 1024) {
+        for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
+        if (attempts.size >= 1024) {
+          return reply(res, 429, { error: 'rate_limited', message: '尝试过于频繁，请 1 分钟后再试' });
+        }
+      }
       let entry = attempts.get(ip);
       if (!entry || entry.until <= now) {
         entry = { count: 0, until: now + 60_000 };
@@ -257,10 +302,15 @@ export async function createHostConsole({
       if (entry.count >= 6 || totalAttempts.count >= 60) {
         return reply(res, 429, { error: 'rate_limited', message: '尝试过于频繁，请 1 分钟后再试' });
       }
-      if (!admin.verifyPassword(data?.password)) {
+      const tokenOk = typeof data?.token === 'string' && verifyHostToken(data.token);
+      if (!tokenOk && !admin.managed) {
+        return reply(res, 503, { error: 'admin_unavailable', message: '未配置管理员密码，请使用服务端生成的 host-token 链接登录' });
+      }
+      const pwOk = !tokenOk && admin.verifyPassword(data?.password);
+      if (!tokenOk && !pwOk) {
         entry.count++;
         totalAttempts.count++;
-        return reply(res, 401, { error: 'invalid_admin_password', message: '管理员密码不正确' });
+        return reply(res, 401, { error: 'invalid_admin_password', message: '管理员密码或后台令牌不正确' });
       }
       attempts.delete(ip);
       const c = issueCookie(req, now);
@@ -297,17 +347,24 @@ export async function createHostConsole({
         return reply(res, 400, { error: 'invalid_custom_stream', message: '直播地址或 B 站房间号格式无效（需 https:// 或 127.0.0.1）' });
       }
       const id = typeof data?.id === 'string' && data.id.trim() ? data.id.trim().slice(0, 64) : randomUUID();
-      const idx = streams.findIndex(s => s.id === id);
-      const entry = { id, type: valid.type, url: valid.url, label: valid.label, updatedAt: Date.now() };
-      const next = streams.slice();
-      if (idx >= 0) next[idx] = entry;
-      else {
-        if (next.length >= MAX_SAVED_STREAMS) {
-          return reply(res, 400, { error: 'stream_limit_reached', message: `最多保存 ${MAX_SAVED_STREAMS} 条自定义直播源` });
+      const outcome = await mutateStreams(cur => {
+        const idx = cur.findIndex(s => s.id === id);
+        const entry = { id, type: valid.type, url: valid.url, label: valid.label, updatedAt: Date.now() };
+        const next = cur.slice();
+        if (idx >= 0) {
+          next[idx] = entry;
+        } else {
+          if (next.length >= MAX_SAVED_STREAMS) {
+            return { next: null, result: { limitReached: true } };
+          }
+          next.unshift(entry);
         }
-        next.unshift(entry);
+        return { next, result: { entry } };
+      });
+      if (outcome.limitReached) {
+        return reply(res, 400, { error: 'stream_limit_reached', message: `最多保存 ${MAX_SAVED_STREAMS} 条自定义直播源` });
       }
-      await saveStreams(next);
+      const entry = outcome.entry;
       let active = null;
       if (data?.activate === true) {
         active = await admin.setChannelDirect('custom', { type: entry.type, url: entry.url, label: entry.label });
@@ -318,9 +375,12 @@ export async function createHostConsole({
     if (routePath === '/api/host/streams/delete') {
       const id = typeof data?.id === 'string' ? data.id.trim() : '';
       if (!id) return reply(res, 400, { error: 'invalid_stream_id' });
-      const next = streams.filter(s => s.id !== id);
-      if (next.length === streams.length) return reply(res, 404, { error: 'stream_not_found' });
-      await saveStreams(next);
+      const found = await mutateStreams(cur => {
+        const next = cur.filter(s => s.id !== id);
+        if (next.length === cur.length) return { next: null, result: false };
+        return { next, result: true };
+      });
+      if (!found) return reply(res, 404, { error: 'stream_not_found' });
       return reply(res, 200, { ok: true, streams });
     }
 
@@ -387,10 +447,9 @@ export async function createHostConsole({
         return reply(res, 400, { error: 'invalid_admin_password', message: '管理员密码需 6–256 字节' });
       }
       await admin.updateAdminPassword(data.password);
-      if (!isDirectLocalhost(req, port)) {
-        const refreshed = issueCookie(req);
-        if (refreshed) res.setHeader('Set-Cookie', refreshed);
-      }
+      revokeHostAuth();
+      const refreshed = issueCookie(req);
+      if (refreshed) res.setHeader('Set-Cookie', refreshed);
       return reply(res, 200, { ok: true });
     }
 
@@ -429,9 +488,7 @@ export async function createHostConsole({
       if (typeof data?.url !== 'string') return reply(res, 400, { error: 'invalid_url' });
       const trimmed = data.url.trim();
       if (!trimmed) {
-        await unlink(huyaManualFile).catch(err => {
-          if (err.code !== 'ENOENT') throw err;
-        });
+        await writeHuyaManual('');
         return reply(res, 200, { ok: true, huyaManualUrl: '' });
       }
       if (trimmed.length > 4096 || /[\r\n\s\p{Cc}\p{Cf}]/u.test(trimmed)) {
@@ -442,7 +499,7 @@ export async function createHostConsole({
       if (!parsed || parsed.protocol !== 'https:' || parsed.hash) {
         return reply(res, 400, { error: 'invalid_url', message: '虎牙手动备用源必须为不带 # 的 https:// FLV 地址' });
       }
-      await atomicWrite(huyaManualFile, trimmed + '\n', 0o600);
+      await writeHuyaManual(trimmed);
       return reply(res, 200, { ok: true, huyaManualUrl: trimmed });
     }
 
@@ -495,5 +552,14 @@ export async function createHostConsole({
     return reply(res, 404, { error: 'not_found' });
   }
 
-  return { route, isAuthorized };
+  return {
+    route,
+    isAuthorized,
+    verifyAuth,
+    isEpochValid,
+    registerHostSocket,
+    unregisterHostSocket,
+    exchangeTokenCookie,
+    hostTokenPath: hostTokenFile,
+  };
 }

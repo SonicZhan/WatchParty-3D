@@ -1,7 +1,15 @@
 import { spawn } from 'node:child_process';
-import { createWriteStream } from 'node:fs';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { chmod, mkdir, open, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
+
+export const CLOUDFLARED_VERSION = '2026.12.0';
+export const CLOUDFLARED_SHA256 = Object.freeze({
+  'cloudflared-windows-amd64.exe': 'd0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba',
+  'cloudflared-linux-amd64': '55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef',
+  'cloudflared-linux-arm64': '113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373',
+});
 
 export const DEFAULT_ICE_SERVERS = JSON.stringify([
   {
@@ -30,7 +38,7 @@ export function cloudflaredAsset(platform = process.platform, arch = process.arc
 
 export function cloudflaredMirrors(platform = process.platform, arch = process.arch) {
   const asset = cloudflaredAsset(platform, arch);
-  const official = `https://github.com/cloudflare/cloudflared/releases/latest/download/${asset}`;
+  const official = `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/${asset}`;
   return [
     { name: '国内镜像 gh-proxy.com', url: `https://gh-proxy.com/${official}` },
     { name: '国内镜像 ghfast.top', url: `https://ghfast.top/${official}` },
@@ -45,7 +53,20 @@ export function validBinaryHeader(buf, platform = process.platform) {
   return buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46; // \x7fELF
 }
 
-async function isValidBinaryFile(filePath, platform, minBytes) {
+function normalizeSha256(expected) {
+  if (typeof expected !== 'string' || !/^[a-f0-9]{64}$/i.test(expected.trim())) return null;
+  return Buffer.from(expected.trim(), 'hex');
+}
+
+async function sha256File(filePath) {
+  const hasher = createHash('sha256');
+  for await (const chunk of createReadStream(filePath)) {
+    hasher.update(chunk);
+  }
+  return hasher.digest();
+}
+
+async function isValidBinaryFile(filePath, platform, minBytes, expectedSha256 = null) {
   let handle;
   try {
     const info = await stat(filePath);
@@ -53,7 +74,17 @@ async function isValidBinaryFile(filePath, platform, minBytes) {
     handle = await open(filePath, 'r');
     const head = Buffer.alloc(4);
     const { bytesRead } = await handle.read(head, 0, 4, 0);
-    return bytesRead === 4 && validBinaryHeader(head, platform);
+    await handle.close();
+    handle = null;
+    if (bytesRead !== 4 || !validBinaryHeader(head, platform)) return false;
+    const expectedBuf = normalizeSha256(expectedSha256);
+    if (expectedBuf) {
+      const actualBuf = await sha256File(filePath);
+      if (actualBuf.length !== expectedBuf.length || !timingSafeEqual(actualBuf, expectedBuf)) {
+        return false;
+      }
+    }
+    return true;
   } catch {
     return false;
   } finally {
@@ -75,7 +106,40 @@ export function formatProgressBar({ received, total, speedBps }) {
   return `[下载中] 已接收 ${mb(received)} MB  (${speed})`;
 }
 
-async function downloadFromMirror(url, tmpPath, { platform, minBytes, connectTimeoutMs, stallTimeoutMs, onProgress }) {
+function isLoopbackHttp(parsed) {
+  return parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+}
+
+async function fetchWithHttpsRedirects(initialUrl, signal) {
+  let currentUrl = new URL(initialUrl);
+  const initialLoopback = isLoopbackHttp(currentUrl);
+  if (currentUrl.protocol !== 'https:' && !initialLoopback) {
+    throw Error(`insecure_mirror_url (${currentUrl.protocol})`);
+  }
+  for (let hops = 0; hops <= 8; hops++) {
+    const response = await fetch(currentUrl.href, {
+      redirect: 'manual',
+      signal,
+      headers: { 'user-agent': 'WatchParty-3D-Launcher/1.0' },
+    });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      const loc = response.headers.get('location');
+      if (!loc) throw Error(`redirect_missing_location (${response.status})`);
+      if (hops === 8) throw Error('too_many_redirects');
+      const nextUrl = new URL(loc, currentUrl);
+      if (nextUrl.protocol !== 'https:' && !(initialLoopback && isLoopbackHttp(nextUrl))) {
+        throw Error(`insecure_redirect (${nextUrl.protocol})`);
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+    return response;
+  }
+  throw Error('too_many_redirects');
+}
+
+async function downloadFromMirror(url, tmpPath, { platform, minBytes, expectedSha256, connectTimeoutMs, stallTimeoutMs, onProgress }) {
   const controller = new AbortController();
   const connectTimer = setTimeout(() => controller.abort(new Error('connect_timeout')), connectTimeoutMs);
   let stallTimer;
@@ -86,11 +150,8 @@ async function downloadFromMirror(url, tmpPath, { platform, minBytes, connectTim
 
   let out;
   try {
-    const response = await fetch(url, {
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: { 'user-agent': 'WatchParty-3D-Launcher/1.0' },
-    });
+    const expectedBuf = normalizeSha256(expectedSha256);
+    const response = await fetchWithHttpsRedirects(url, controller.signal);
     clearTimeout(connectTimer);
     if (!response.ok || !response.body) {
       throw Error(`HTTP ${response.status}`);
@@ -102,6 +163,7 @@ async function downloadFromMirror(url, tmpPath, { platform, minBytes, connectTim
     const streamError = new Promise((_, reject) => out.once('error', reject));
 
     const reader = response.body.getReader();
+    const hasher = expectedBuf ? createHash('sha256') : null;
     let received = 0;
     let firstChecked = false;
     let headChunks = [];
@@ -116,6 +178,7 @@ async function downloadFromMirror(url, tmpPath, { platform, minBytes, connectTim
       if (done) break;
       const chunk = Buffer.from(value);
       received += chunk.length;
+      hasher?.update(chunk);
 
       if (!firstChecked) {
         headChunks.push(chunk);
@@ -154,6 +217,12 @@ async function downloadFromMirror(url, tmpPath, { platform, minBytes, connectTim
       out.end(resolve);
       out.once('error', reject);
     });
+    if (expectedBuf) {
+      const actualBuf = hasher.digest();
+      if (actualBuf.length !== expectedBuf.length || !timingSafeEqual(actualBuf, expectedBuf)) {
+        throw Error('sha256_mismatch');
+      }
+    }
     const elapsed = Math.max(0.05, (Date.now() - startedAt) / 1000);
     onProgress?.({ received, total: total || received, speedBps: received / elapsed, done: true });
   } catch (err) {
@@ -171,6 +240,7 @@ export async function ensureCloudflared({
   arch = process.arch,
   mirrors = cloudflaredMirrors(platform, arch),
   minBytes = 10 * 1024 * 1024,
+  expectedSha256 = CLOUDFLARED_SHA256[cloudflaredAsset(platform, arch)],
   connectTimeoutMs = 12000,
   stallTimeoutMs = 15000,
   onProgress,
@@ -179,11 +249,11 @@ export async function ensureCloudflared({
   await mkdir(runtimeDir, { recursive: true });
   const exeName = platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
   const targetPath = path.join(runtimeDir, exeName);
-  if (await isValidBinaryFile(targetPath, platform, minBytes)) {
+  if (await isValidBinaryFile(targetPath, platform, minBytes, expectedSha256)) {
     return targetPath;
   }
 
-  const tmpPath = `${targetPath}.${Date.now()}.tmp`;
+  const tmpPath = `${targetPath}.${randomUUID()}.tmp`;
   const tty = Boolean(process.stdout.isTTY);
   let lastLineAt = 0;
   const defaultProgress = state => {
@@ -198,7 +268,7 @@ export async function ensureCloudflared({
     }
   };
 
-  log('未检测到 cloudflared，正在自动下载到 runtime 目录（优先使用国内加速节点）...');
+  log('未检测到 cloudflared 或校验未通过，正在自动下载到 runtime 目录（优先使用国内加速节点）...');
   const errors = [];
   for (const mirror of mirrors) {
     log(`-> 尝试下载源：${mirror.name}`);
@@ -206,14 +276,14 @@ export async function ensureCloudflared({
       await downloadFromMirror(mirror.url, tmpPath, {
         platform,
         minBytes,
+        expectedSha256,
         connectTimeoutMs,
         stallTimeoutMs,
         onProgress: defaultProgress,
       });
-      await unlink(targetPath).catch(() => {});
       await rename(tmpPath, targetPath);
       if (platform !== 'win32') await chmod(targetPath, 0o755);
-      log(`cloudflared 下载完成：${targetPath}`);
+      log(`cloudflared 下载并校验完成：${targetPath}`);
       return targetPath;
     } catch (err) {
       if (tty) process.stdout.write('\n');
@@ -276,7 +346,7 @@ async function runQuickTunnelAttempt({ binaryPath, localUrl, timeoutMs, onLog, s
       recentLogs = (recentLogs + text).slice(-2000);
       onLog?.(text);
       if (settled) return;
-      const found = extractTunnelUrl(text);
+      const found = extractTunnelUrl(recentLogs);
       if (found) {
         settled = true;
         clearTimeout(timer);
@@ -388,7 +458,7 @@ export async function startNamedTunnel({
       recentLogs = (recentLogs + text).slice(-2000);
       onLog?.(text);
       if (settled) return;
-      if (/Registered tunnel connection|Connected to/i.test(text)) {
+      if (/Registered tunnel connection|Connected to/i.test(recentLogs)) {
         settled = true;
         clearTimeout(timer);
         resolve();

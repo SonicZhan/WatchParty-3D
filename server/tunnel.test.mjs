@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
@@ -7,6 +8,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
+  CLOUDFLARED_SHA256,
+  CLOUDFLARED_VERSION,
   DEFAULT_ICE_SERVERS,
   cloudflaredMirrors,
   ensureCloudflared,
@@ -29,7 +32,10 @@ test('extractTunnelUrl, cloudflaredMirrors, and domestic STUN defaults behave as
   const winMirrors = cloudflaredMirrors('win32', 'x64');
   assert.ok(winMirrors.length >= 4);
   assert.ok(!winMirrors[0].url.startsWith('https://github.com/'), 'China mirror should precede official GitHub');
-  assert.match(winMirrors.at(-1).url, /^https:\/\/github\.com\/.*cloudflared-windows-amd64\.exe$/);
+  assert.match(winMirrors.at(-1).url, new RegExp(`^https://github\\.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-windows-amd64\\.exe$`));
+  assert.match(CLOUDFLARED_SHA256['cloudflared-windows-amd64.exe'], /^[a-f0-9]{64}$/);
+  assert.match(CLOUDFLARED_SHA256['cloudflared-linux-amd64'], /^[a-f0-9]{64}$/);
+  assert.match(CLOUDFLARED_SHA256['cloudflared-linux-arm64'], /^[a-f0-9]{64}$/);
 
   const ice = JSON.parse(DEFAULT_ICE_SERVERS);
   assert.ok(ice[0].urls.some(u => u.includes('stun.miwifi.com')));
@@ -41,19 +47,23 @@ test('extractTunnelUrl, cloudflaredMirrors, and domestic STUN defaults behave as
   assert.match(formatProgressBar({ received: 5 * 1024 * 1024, total: 10 * 1024 * 1024, speedBps: 2 * 1024 * 1024 }), /50\.0%/);
 });
 
-test('ensureCloudflared fails over across bad mirrors, validates magic header, emits progress, and caches binary', async t => {
+test('ensureCloudflared fails over across bad/tampered mirrors, validates SHA-256, rejects insecure URLs, emits progress, and caches binary', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'guansai-tunnel-test-'));
-  let hits = { fail: 0, html: 0, good: 0 };
+  let hits = { fail: 0, html: 0, tampered: 0, good: 0 };
   const payload = Buffer.alloc(64 * 1024, 0x41);
-  if (process.platform === 'win32') {
-    payload[0] = 0x4d;
-    payload[1] = 0x5a;
-  } else {
-    payload[0] = 0x7f;
-    payload[1] = 0x45;
-    payload[2] = 0x4c;
-    payload[3] = 0x46;
+  const tampered = Buffer.alloc(64 * 1024, 0x42);
+  for (const buf of [payload, tampered]) {
+    if (process.platform === 'win32') {
+      buf[0] = 0x4d;
+      buf[1] = 0x5a;
+    } else {
+      buf[0] = 0x7f;
+      buf[1] = 0x45;
+      buf[2] = 0x4c;
+      buf[3] = 0x46;
+    }
   }
+  const expectedSha256 = createHash('sha256').update(payload).digest('hex');
 
   const server = http.createServer((req, res) => {
     if (req.url === '/fail') {
@@ -64,6 +74,13 @@ test('ensureCloudflared fails over across bad mirrors, validates magic header, e
       hits.html++;
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end('<html><body>blocked</body></html>');
+    } else if (req.url === '/tampered') {
+      hits.tampered++;
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': tampered.length });
+      res.end(tampered);
+    } else if (req.url === '/redirect-evil') {
+      res.writeHead(302, { location: 'http://evil.example.invalid/cloudflared' });
+      res.end();
     } else if (req.url === '/good') {
       hits.good++;
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': payload.length });
@@ -87,9 +104,13 @@ test('ensureCloudflared fails over across bad mirrors, validates magic header, e
   const binPath = await ensureCloudflared({
     runtimeDir: dir,
     minBytes: 32 * 1024,
+    expectedSha256,
     mirrors: [
+      { name: 'insecure-remote', url: 'http://remote.example.invalid/cloudflared' },
+      { name: 'insecure-redirect', url: `${base}/redirect-evil` },
       { name: 'broken-502', url: `${base}/fail` },
       { name: 'fake-html', url: `${base}/html` },
+      { name: 'tampered-sha256', url: `${base}/tampered` },
       { name: 'valid-mirror', url: `${base}/good` },
     ],
     onProgress: ev => progressEvents.push(ev),
@@ -98,6 +119,7 @@ test('ensureCloudflared fails over across bad mirrors, validates magic header, e
 
   assert.equal(hits.fail, 1);
   assert.equal(hits.html, 1);
+  assert.equal(hits.tampered, 1);
   assert.equal(hits.good, 1);
   assert.ok(progressEvents.some(e => e.done === true && e.received === payload.length));
   assert.deepEqual(await readFile(binPath), payload);
@@ -106,11 +128,25 @@ test('ensureCloudflared fails over across bad mirrors, validates magic header, e
   const cachedPath = await ensureCloudflared({
     runtimeDir: dir,
     minBytes: 32 * 1024,
+    expectedSha256,
     mirrors: [{ name: 'should-not-call', url: `${base}/fail` }],
     log: () => {},
   });
   assert.equal(cachedPath, binPath);
   assert.equal(hits.fail, 1);
+
+  // Tampered cache on disk triggers re-download rather than returning corrupted binary
+  await writeFile(binPath, tampered);
+  const repairedPath = await ensureCloudflared({
+    runtimeDir: dir,
+    minBytes: 32 * 1024,
+    expectedSha256,
+    mirrors: [{ name: 'valid-mirror', url: `${base}/good` }],
+    log: () => {},
+  });
+  assert.equal(repairedPath, binPath);
+  assert.equal(hits.good, 2);
+  assert.deepEqual(await readFile(binPath), payload);
 });
 
 test('isTunnelRateLimited, formatTunnel429Help, startNamedTunnel validation, and quick tunnel retries', async t => {
@@ -133,7 +169,12 @@ test('isTunnelRateLimited, formatTunnel429Help, startNamedTunnel validation, and
       console.error('quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed');
       process.exit(1);
     }
-    console.error('INF |  https://Retry-Success-123.trycloudflare.com  |');
+    if (process.env.SPLIT_CHUNK === '1') {
+      process.stderr.write('INF |  https://Split-Chunk');
+      setTimeout(() => process.stderr.write('-789.trycloudflare.com  |\\n'), 30);
+    } else {
+      console.error('INF |  https://Retry-Success-123.trycloudflare.com  |');
+    }
     setInterval(() => {}, 1000);
   `);
   t.after(async () => {
@@ -151,6 +192,20 @@ test('isTunnelRateLimited, formatTunnel429Help, startNamedTunnel validation, and
   });
   assert.equal(tunnel.url, 'https://retry-success-123.trycloudflare.com');
   tunnel.stop();
+
+  // Split-chunk tunnel URL across multiple stderr writes is still matched
+  const splitTunnel = await startQuickTunnel({
+    binaryPath: 'mock-cf',
+    localUrl: 'http://127.0.0.1:41732',
+    maxAttempts: 1,
+    log: () => {},
+    spawnProc: (_bin, _args, opts) => spawn(process.execPath, [scriptFile], {
+      ...opts,
+      env: { ...process.env, SPLIT_CHUNK: '1' },
+    }),
+  });
+  assert.equal(splitTunnel.url, 'https://split-chunk-789.trycloudflare.com');
+  splitTunnel.stop();
 
   // Persistent 429 throws CLOUDFLARE_429 with actionable help
   await assert.rejects(

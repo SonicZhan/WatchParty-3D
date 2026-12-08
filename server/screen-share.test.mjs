@@ -109,24 +109,33 @@ test('host and password-gated client screen sharing P2P signaling, permissions, 
 
   await start();
 
+  // Authenticate host via /api/host/unlock
+  const unlockHost = await fetch(origin + '/api/host/unlock', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin },
+    body: JSON.stringify({ password: adminPw }),
+  });
+  assert.equal(unlockHost.status, 200);
+  const hostCookie = unlockHost.headers.getSetCookie()[0].split(';')[0];
+
   // Default state on /api/host/state & /api/room
-  const initHost = await (await fetch(origin + '/api/host/state')).json();
+  const initHost = await (await fetch(origin + '/api/host/state', { headers: { cookie: hostCookie } })).json();
   assert.equal(initHost.screenShare.allowClientShare, false);
   assert.equal(initHost.screenShare.maxBandwidthMbps, 15);
   assert.equal(initHost.screenShare.maxBitrateMbps, 2.5);
   assert.equal(initHost.screenShare.transport, 'p2p');
 
-  // Out-of-bounds limits are rejected with HTTP 400
+  // Out-of-bounds limits and <8-char password are rejected with HTTP 400 (S6)
   for (const bad of [
     { maxBandwidthMbps: 7.0 },
     { maxBandwidthMbps: 101 },
     { maxBitrateMbps: 1.0 },
     { maxBitrateMbps: 10.5 },
-    { password: '123' },
+    { password: '1234567' },
   ]) {
     const badRes = await fetch(origin + '/api/host/screen-share/config', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin },
+      headers: { 'content-type': 'application/json', origin, cookie: hostCookie },
       body: JSON.stringify(bad),
     });
     assert.equal(badRes.status, 400);
@@ -169,8 +178,8 @@ test('host and password-gated client screen sharing P2P signaling, permissions, 
   });
   assert.equal(disabledUnlock.status, 403);
 
-  // Host starts screen share directly over /ws-host-screen
-  const hostWs = new WebSocket(origin.replace('http', 'ws') + '/ws-host-screen', { headers: { origin } });
+  // Host starts screen share directly over /ws-host-screen with host cookie
+  const hostWs = new WebSocket(origin.replace('http', 'ws') + '/ws-host-screen', { headers: { origin, cookie: hostCookie } });
   sockets.push(hostWs);
   await once(hostWs, 'open');
 
@@ -186,8 +195,22 @@ test('host and password-gated client screen sharing P2P signaling, permissions, 
   assert.equal(aliceState.sessionId, started.state.sessionId);
   assert.equal(bobState.sessionId, started.state.sessionId);
 
+  // S9: viewer cannot send an offer, sharer cannot send an answer
+  alice.ws.send(JSON.stringify({
+    type: 'screen-signal',
+    sessionId: started.state.sessionId,
+    to: 'host',
+    description: { type: 'offer', sdp: 'v=0\r\no=- 9 9 IN IP4 127.0.0.1\r\n' },
+  }));
+  hostWs.send(JSON.stringify({
+    type: 'screen-signal',
+    sessionId: started.state.sessionId,
+    to: alice.welcome.selfId,
+    description: { type: 'answer', sdp: 'v=0\r\no=- 9 9 IN IP4 127.0.0.1\r\n' },
+  }));
+
   // Relay P2P offer/answer between host and alice
-  const aliceOfferWait = nextMessage(alice.ws, m => m.type === 'screen-signal' && m.description?.type === 'offer');
+  const aliceOfferWait = nextMessage(alice.ws, m => m.type === 'screen-signal');
   hostWs.send(JSON.stringify({
     type: 'screen-signal',
     sessionId: started.state.sessionId,
@@ -195,9 +218,10 @@ test('host and password-gated client screen sharing P2P signaling, permissions, 
     description: { type: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n' },
   }));
   const gotOffer = await aliceOfferWait;
+  assert.equal(gotOffer.description?.type, 'offer');
   assert.equal(gotOffer.from, 'host');
 
-  const hostAnswerWait = nextMessage(hostWs, m => m.type === 'screen-signal' && m.description?.type === 'answer');
+  const hostAnswerWait = nextMessage(hostWs, m => m.type === 'screen-signal');
   alice.ws.send(JSON.stringify({
     type: 'screen-signal',
     sessionId: started.state.sessionId,
@@ -205,12 +229,13 @@ test('host and password-gated client screen sharing P2P signaling, permissions, 
     description: { type: 'answer', sdp: 'v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\n' },
   }));
   const gotAnswer = await hostAnswerWait;
+  assert.equal(gotAnswer.description?.type, 'answer');
   assert.equal(gotAnswer.from, alice.welcome.selfId);
 
   // Host configures client screen sharing + separate password + 30 Mbps / 4.5 Mbps bounds
   const cfgRes = await (await fetch(origin + '/api/host/screen-share/config', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin },
+    headers: { 'content-type': 'application/json', origin, cookie: hostCookie },
     body: JSON.stringify({
       allowClientShare: true,
       password: 'client-share-pass',
@@ -246,15 +271,29 @@ test('host and password-gated client screen sharing P2P signaling, permissions, 
   });
   assert.equal(busyStart.status, 409);
 
-  // Stop host share -> client can start and gets server-capped effective limits (30 / 4.5)
+  // S17: Host share reports actual per-share limits (15 / 2.5) instead of global defaults (30 / 4.5)
+  const activeState = await (await fetch(origin + '/api/screen-share/status', { headers: { cookie: cookieA } })).json();
+  assert.equal(activeState.active, true);
+  assert.equal(activeState.maxBandwidthMbps, 15);
+  assert.equal(activeState.maxBitrateMbps, 2.5);
+
+  // Stop host share -> client can start with explicit peerId (S18) and gets server-capped effective limits (30 / 4.5)
   const stopWait = nextMessage(bob.ws, m => m.type === 'screen-share-state' && m.active === false);
   hostWs.send(JSON.stringify({ type: 'host-screen-stop' }));
   await stopWait;
 
+  // S18: wrong peerId is rejected with 403
+  const badPeerStart = await fetch(origin + '/api/screen-share/start', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: cookieA, origin },
+    body: JSON.stringify({ peerId: bob.welcome.selfId, maxBandwidthMbps: 50, maxBitrateMbps: 8 }),
+  });
+  assert.equal(badPeerStart.status, 403);
+
   const clientStartRes = await fetch(origin + '/api/screen-share/start', {
     method: 'POST',
     headers: { 'content-type': 'application/json', cookie: cookieA, origin },
-    body: JSON.stringify({ maxBandwidthMbps: 50, maxBitrateMbps: 8 }),
+    body: JSON.stringify({ peerId: alice.welcome.selfId, maxBandwidthMbps: 50, maxBitrateMbps: 8 }),
   });
   assert.equal(clientStartRes.status, 200);
   const clientStart = await clientStartRes.json();
@@ -267,17 +306,40 @@ test('host and password-gated client screen sharing P2P signaling, permissions, 
   const aliceStoppedWait = nextMessage(alice.ws, m => m.type === 'screen-share-stopped' && m.reason === 'stopped_by_host');
   await fetch(origin + '/api/host/screen-share/stop', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin },
+    headers: { 'content-type': 'application/json', origin, cookie: hostCookie },
     body: JSON.stringify({}),
   });
   await aliceStoppedWait;
+
+  // S6: concurrent wrong unlock attempts cannot bypass 6/min rate limit
+  const burst = await Promise.all(Array.from({ length: 10 }, () =>
+    fetch(origin + '/api/screen-share/unlock', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: cookieB, origin },
+      body: JSON.stringify({ password: 'wrong-burst-password' }),
+    })
+  ));
+  assert.ok(burst.some(r => r.status === 429));
+
+  // S9: flooding screen-signal closes viewer WS with 1008
+  const floodClose = once(bob.ws, 'close');
+  for (let i = 0; i < 420; i++) {
+    bob.ws.send(JSON.stringify({ type: 'screen-signal', sessionId: 'none', to: 'host', candidate: null }));
+  }
+  assert.equal((await floodClose)[0], 1008);
 
   // Config persists across restart without leaking plaintext password
   const stored = await readFile(path.join(dir, 'screen-share.json'), 'utf8');
   assert.equal(stored.includes('client-share-pass'), false);
   await stop();
   await start();
-  const afterHost = await (await fetch(origin + '/api/host/state')).json();
+  const afterUnlock = await fetch(origin + '/api/host/unlock', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin },
+    body: JSON.stringify({ password: adminPw }),
+  });
+  assert.equal(afterUnlock.status, 200);
+  const afterHost = await afterUnlock.json();
   assert.equal(afterHost.screenShare.allowClientShare, true);
   assert.equal(afterHost.screenShare.passwordConfigured, true);
   assert.equal(afterHost.screenShare.maxBandwidthMbps, 30);

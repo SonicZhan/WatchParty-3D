@@ -4,6 +4,40 @@
 
 ---
 
+## [v1.2.1] - 2026-12-08
+
+### 安全加固 / Security
+- **修复 `/setup` 后台与首次开房向导鉴权绕过风险**（`server/host-console.mjs`、`server/room-setup.mjs`、`server/room.mjs`、`server/launcher.mjs`、`setup.html`）：
+  - 移除基于请求 `Host: 127.0.0.1` 与转发头的后台免密旁路；改为启动时生成一次性 `host-token`（落盘至 `data/host-token`，权限 `0600`）并通过 `/setup?token=...` 换发全站作用域 `HttpOnly; SameSite=Strict` 会话 Cookie；
+  - 首次开房向导新增 `setup-token` 校验（落盘至 `data/setup-token`，初始化完成后自动删除）、提交互斥锁、`Origin`/`Host` 校验及 `headersTimeout`/`requestTimeout` 超时限制；
+  - `/ws-host-screen` 升级与消息收发新增 `authEpoch` 与会话过期联动，锁定或轮换管理员密码时即时踢断旧远程屏幕共享连接。
+- **修复自定义 `iframe` / 流媒体 URL XSS 与 CSP 缺失**（`huya-source.js`、`server/room-admin.mjs`、`server/room.mjs`）：
+  - 严格限定自定义直播源仅允许 `https:` 或本机回环 `http://127.0.0.1` / `http://localhost`，拒绝 `javascript:`、`data:` 及含 `user:pass@` 凭据的 URL；
+  - 为自定义 `iframe` 添加 `sandbox` 属性限制，并在服务端响应 `huya-source.html` 时下发 `Content-Security-Policy` 响应头。
+- **强化 `cloudflared` 自动下载完整性与传输安全**（`server/tunnel.mjs`）：
+  - 固定 `cloudflared` 版本（`2026.12.0`）并内置官方全平台 SHA-256 校验和，流式下载与本地缓存复用时强制校验哈希；
+  - 重定向仅允许 HTTPS（禁止协议降级），临时文件采用 `randomUUID()` 并原子 `rename` 覆盖，同时改为基于累积日志窗口匹配隧道 URL 与连接就绪标识。
+- **强化服务端限流、会话治理、AES-256-GCM 加密与多标签页管控**（`server/room.mjs`、`server/room-admin.mjs`、`server/screen-share.mjs`、`server/bili-advent.mjs`、`server/huya-danmu.mjs`）：
+  - 修复登录限流、后台解锁限流与客户端共享密码限流（共享密码最短提升至 8 位，在 `scrypt` 之前计次并限制并发验证数，仅清理过期限流条目）；
+  - 踢出与禁麦操作按账号 `group` 同步覆盖同账号全部标签页，并即时关闭被踢/登出/过期用户的弹幕 SSE 连接且清理心跳定时器；
+  - `screen-signal` 按角色限制 `offer`/`answer` 方向并在超出配额时断开连接（`1008`）；
+  - 为 `/api/commentary/match` 增加 12 KB 请求体上限与用户限流，为 `/api/bili-stream` / `/api/bili-advent` 增加 12 秒缓存、并发请求合并与限流，并使用 AES-256-GCM 加密落盘保存 B 站 `SESSDATA`；
+  - 串行化 `room.json`、`show.json`、`streams.json`、`huya-live-url`、`admin-password` 与 `session.json` 写入，且 `/api/admin/capacity` 改为持久化保存；
+  - 完善 `Secure` Cookie 判定（兼容可信 HTTPS 代理），并在登录重连时清理旧会话 Token、限制单组会话上限与清理过期记录。
+
+### 修复与优化 / Fixed & Improved
+- **修复 `zh-official` 频道切台静默忽略与客户端并发竞态**（`room-client.js`、`setup.html`、`inventory.js`、`screen-share.js`、`voice.js`、`settings.js`、`gear-model.js`、`huya-source.js`）：
+  - 将 `'zh-official'` 加入 `applyRoomChannel` 白名单，修复全房切至「B站官流 · 原声」后客户端不切台的问题；
+  - 修复向导模式下请求 `/screen-share.js` 404 的问题；
+  - 复用 `inventory.js` 离屏缩略图 `WebGLRenderer` 并在 `pagehide` 时释放上下文；
+  - 修复登录/自动登录、`refreshHostState`、屏幕共享选屏与开始按钮、HTTP 中继轮询、`voice.setMode` 并发与麦克风权限拒绝、房管自定义流编辑覆盖、WebSocket 异常 JSON 解析及自定义队服贴图缓存泄漏等问题。
+- **部署脚本、CI 与测试基线统一**（`docker-compose.yml`、`.env.example`、`install.sh`、`server/package.json`、`.github/workflows/ci.yml`、`.github/workflows/release.yml`、`spectator-props.js`、`server/avatar-crouch.test.mjs`）：
+  - 修复 Docker Compose 容器端口与 `ROOM_ICE_SERVERS` 引号解析问题（新增 `HOST_PORT` 宿主机映射变量），修复 `install.sh` 管道执行时无法从 `/dev/tty` 交互输入的问题并在 Caddy 分支透传 `X-Real-IP`；
+  - 修复 `server/avatar-crouch.test.mjs` 并统一由 `npm test --prefix server` 执行全部 25 组非浏览器测试；`release.yml` 手动触发不再默认覆盖 `:latest` 标签；
+  - 移除未使用的 `seat-map.js` 死代码，更新 `README.md`（明确 MIT 协议仅覆盖原创代码并修正文档细节）与 `server/README.md`。
+
+---
+
 ## [v1.2.0] - 2026-12-08
 
 ### 新增功能 / Added

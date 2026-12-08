@@ -10,7 +10,7 @@ services:
     environment:
       ROOM_SETUP_MODE: ${ROOM_SETUP_MODE:-1}
       ROOM_HOST: ${ROOM_HOST:-0.0.0.0}
-      ROOM_PORT: ${ROOM_PORT:-41732}
+      ROOM_PORT: 41732
       ROOM_DATA_DIR: /state
       ROOM_ID: ${ROOM_ID:-}
       ROOM_PASSWORD: ${ROOM_PASSWORD:-}
@@ -19,12 +19,12 @@ services:
       ROOM_PUBLIC_URL: ${ROOM_PUBLIC_URL:-}
       ROOM_TRUST_PROXY: ${ROOM_TRUST_PROXY:-0}
       ROOM_SESSION_SECONDS: ${ROOM_SESSION_SECONDS:-43200}
-      ROOM_ICE_SERVERS: ${ROOM_ICE_SERVERS:-'[{"urls":["stun:stun.miwifi.com:3478","stun:stun.qq.com:3478","stun:stun.chat.bilibili.com:3478","stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}]'}
+      ROOM_ICE_SERVERS: '${ROOM_ICE_SERVERS:-[{"urls":["stun:stun.miwifi.com:3478","stun:stun.qq.com:3478","stun:stun.chat.bilibili.com:3478","stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}]}'
       ROOM_TURN_URLS: ${ROOM_TURN_URLS:-}
       ROOM_TURN_SECRET: ${ROOM_TURN_SECRET:-}
       COMMENTARY_PORT: 41733
     ports:
-      - "${ROOM_PORT:-41732}:41732"
+      - "${HOST_PORT:-41732}:41732"
     volumes:
       - ./data:/state
 

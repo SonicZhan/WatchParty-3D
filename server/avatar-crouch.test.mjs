@@ -68,18 +68,17 @@ test('both moving boards clear the real top hat from either camera', async () =>
           const time=i/60, raised=i>=10 && i<112;
           avatar.pose({...stance,time,raised,item,stride:time*6,headTurn:Math.sin(time*4),speech:1},1/60);
           avatar.root.updateMatrixWorld(true);
-          const board=avatar.root.getObjectByName('spectator-'+item).children[0];
+          const propRoot=avatar.root.getObjectByName('spectator-'+item);
+          if (firstPerson) {
+            assert.equal(propRoot.parent.visible,false,
+              'third-person '+item+' socket stays hidden in first person');
+            continue;
+          }
+          const board=propRoot.getObjectByName('board-casing') || propRoot.children[0].children[0];
           if (!board.geometry.boundingBox) board.geometry.computeBoundingBox();
           const scale=new THREE.Vector3().setFromMatrixScale(board.matrixWorld);
           const padded=board.geometry.boundingBox.clone().expandByScalar(clearance/scale.x);
           inverse.copy(board.matrixWorld).invert();
-          if (firstPerson && i>=55 && raised && !stance.speed && stance.seated!==.5) {
-            const eye=avatar.getCameraEyeLocal(new THREE.Vector3());
-            eye.z+=.09*2/3;
-            const sight=new THREE.Ray(eye,new THREE.Vector3(0,0,1)).applyMatrix4(inverse);
-            assert.equal(sight.intersectsBox(board.geometry.boundingBox),false,
-              'raised board blocks a level first-person view: '+JSON.stringify(stance));
-          }
           for (const part of hat.children) {
             relative.multiplyMatrices(inverse,part.matrixWorld);
             const {position}=part.geometry.attributes;
@@ -87,9 +86,13 @@ test('both moving boards clear the real top hat from either camera', async () =>
               vertices[v] ??= new THREE.Vector3();
               vertices[v].fromBufferAttribute(position,v).applyMatrix4(relative);
             }
-            const indices=part.geometry.index.array;
-            for(let k=0;k<indices.length;k+=3) {
-              tri.set(vertices[indices[k]],vertices[indices[k+1]],vertices[indices[k+2]]);
+            const indices=part.geometry.index?.array;
+            const limit=indices ? indices.length : position.count;
+            for(let k=0;k<limit;k+=3) {
+              const a=indices ? indices[k] : k;
+              const b=indices ? indices[k+1] : k+1;
+              const c=indices ? indices[k+2] : k+2;
+              tri.set(vertices[a],vertices[b],vertices[c]);
               assert.ok(!padded.intersectsTriangle(tri),
                 item+' hat clearance at t='+time+' firstPerson='+firstPerson+' '+JSON.stringify(stance));
             }

@@ -354,9 +354,11 @@
       }
     }
 
+    let pendingPromise = null;
     function stopInput() {
       request++;
       pending = false;
+      pendingPromise = null;
       localSource?.disconnect();
       localMeter?.disconnect();
       if (capture) {
@@ -405,13 +407,19 @@
 
       // Call resume from the same user gesture that changed the voice mode.
       void resumeAudio();
-      if (streamTrack() || pending) {
+      if (streamTrack()) {
         applyTransmit();
         return true;
+      }
+      if (pending && pendingPromise) {
+        applyTransmit();
+        const acquired = await pendingPromise;
+        return acquired && mode !== 'off';
       }
       pending = true;
       const current = ++request;
       publish();
+      const acquire = (async () => {
       try {
         const audioConstraints = {
           echoCancellation: true,
@@ -452,12 +460,14 @@
             };
           } catch {
             candidate?.close();
-            if (request !== current || disposed || input !== stream) return false;
+            if (request !== current || disposed || mode === 'off' || input !== stream) return false;
             try { await track.applyConstraints({echoCancellation:true, noiseSuppression:true, autoGainControl:true}); } catch {}
+            if (request !== current || disposed || mode === 'off' || input !== stream) return false;
             noiseMode = track.getSettings?.().noiseSuppression === true ? 'browser' : 'unavailable';
           }
         } else if (!noiseEnabled) {
           try { await track.applyConstraints({echoCancellation:true, noiseSuppression:false, autoGainControl:true}); } catch {}
+          if (request !== current || disposed || mode === 'off' || input !== stream) return false;
           noiseMode = 'off';
         } else {
           noiseMode = track.getSettings?.().noiseSuppression === true ? 'browser' : 'unavailable';
@@ -491,7 +501,12 @@
         notify(error);
         publish();
         return false;
+      } finally {
+        if (pendingPromise === acquire) pendingPromise = null;
       }
+      })();
+      pendingPromise = acquire;
+      return await acquire;
     }
 
     function setMuted(value) {

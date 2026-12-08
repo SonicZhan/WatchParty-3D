@@ -538,23 +538,37 @@
   };
 
   let iconQueue = Promise.resolve();
+  let iconRendererState = null;
+  function getIconRendererState() {
+    if (iconRendererState) return iconRendererState;
+    if (!window.THREE) return null;
+    let renderer;
+    try { renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true }); }
+    catch { return null; }
+    renderer.setSize(128, 128, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.domElement.addEventListener('webglcontextlost', e => {
+      e.preventDefault();
+      iconRendererState = null;
+    }, { once: true });
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xfff8ee, 0x64606b, 2.2));
+    const key = new THREE.DirectionalLight(0xfff2dc, 3.0);
+    key.position.set(2.2, 3.2, 4.0);
+    const rim = new THREE.DirectionalLight(0xaad0ff, 1.3);
+    rim.position.set(-2.5, 1.4, -2.5);
+    scene.add(key, rim);
+    const camera = new THREE.PerspectiveCamera(34, 1, 0.01, 100);
+    iconRendererState = { renderer, scene, camera };
+    return iconRendererState;
+  }
   function refreshModelIcons(targetIds) {
     if (!window.THREE) return;
     const ids = targetIds || [...Object.keys(items), ...Object.keys(props), ...(ticket ? ['ticket'] : [])];
     iconQueue = iconQueue.then(async () => {
-      let renderer;
-      try { renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true }); }
-      catch { return; }
-      renderer.setSize(128, 128, false);
-      renderer.outputColorSpace = THREE.SRGBColorSpace;
-      const scene = new THREE.Scene();
-      scene.add(new THREE.HemisphereLight(0xfff8ee, 0x64606b, 2.2));
-      const key = new THREE.DirectionalLight(0xfff2dc, 3.0);
-      key.position.set(2.2, 3.2, 4.0);
-      const rim = new THREE.DirectionalLight(0xaad0ff, 1.3);
-      rim.position.set(-2.5, 1.4, -2.5);
-      scene.add(key, rim);
-      const camera = new THREE.PerspectiveCamera(34, 1, 0.01, 100);
+      const state = getIconRendererState();
+      if (!state) return;
+      const { renderer, scene, camera } = state;
       const team = window.cinemaSettings?.get?.().team || 'none';
       const design = window.cinemaPropEditor?.getDesign?.() || { team, art: '' };
 
@@ -565,7 +579,6 @@
         const bounds = new THREE.Box3().setFromObject(rootObj);
         if (!bounds.isEmpty()) {
           const center = bounds.getCenter(new THREE.Vector3());
-          const size = bounds.getSize(new THREE.Vector3());
           rootObj.position.sub(center);
           const pose = ICON_ANGLES[id] || { rx: 0.18, ry: -0.35, rz: 0, zoom: 2.35 };
           wrapper.rotation.set(pose.rx, pose.ry, pose.rz, 'YXZ');
@@ -608,11 +621,21 @@
           tp.release();
         }
       }
-      renderer.dispose();
       renderSlots();
     }).catch(() => {});
   }
   refreshModelIcons();
+
+  window.addEventListener('pagehide', () => {
+    if (iconRendererState) {
+      try { iconRendererState.renderer.dispose(); iconRendererState.renderer.forceContextLoss?.(); } catch {}
+      iconRendererState = null;
+    }
+    if (avatarPreview) {
+      try { avatarPreview.model?.dispose?.(); avatarPreview.renderer.dispose(); avatarPreview.renderer.forceContextLoss?.(); } catch {}
+      avatarPreview = null;
+    }
+  }, { once: true });
 
   let avatarPreview;
   async function renderAvatarPreview() {

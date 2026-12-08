@@ -1,6 +1,6 @@
 # 私人影厅房间服务
 
-在项目根目录运行下列命令。服务仅监听 127.0.0.1，默认端口 41732。
+在项目根目录运行下列命令。服务默认仅监听 `127.0.0.1:41732`（可通过 `ROOM_HOST`、`ROOM_PORT` 配置）。
 
 ~~~sh
 npm ci --prefix server --omit=dev --ignore-scripts
@@ -8,30 +8,49 @@ node server/room.mjs --show-login
 node server/room.mjs
 ~~~
 
-Windows 可运行 server/start-room.ps1，使用 -ShowLogin 查看本机自动生成的房号和密码。启动不打印密码。首次创建的房号和密码保存在 ROOM_DATA_DIR 的 room.json，重启和升级时保留该目录。默认位置为 server/.local，仅服务主机账户应有读取权限；Windows 部署要使用该账号的私有目录或配置相应 NTFS 权限。首次设置 ROOM_PASSWORD 时仅保存 scrypt 哈希，后续使用房主自行保管的原密码。
+Windows 可运行 `server/start-room.ps1`，使用 `-ShowLogin` 查看本机自动生成的房号和密码。启动不打印明文房间密码。首次创建的房号和密码保存在 `ROOM_DATA_DIR` 的 `room.json`，重启和升级时保留该目录。默认位置为 `server/.local`，仅服务主机账户应有读取权限；Windows 部署要使用该账号的私有目录或配置相应 NTFS 权限。首次设置 `ROOM_PASSWORD` 时仅保存 `scrypt` 哈希，后续使用房主自行保管的原密码。
 
 | 环境变量 | 用途 |
 | --- | --- |
-| ROOM_PORT | 本机回环监听端口，默认 41732 |
-| ROOM_DATA_DIR | 持久配置目录 |
-| ROOM_ID | 首次初始化使用的 6 至 12 位数字房号 |
-| ROOM_PASSWORD | 首次初始化使用的密码，最少 8 字符 |
-| ROOM_PUBLIC_URL | 对外 HTTPS 源，例如 https://cinema.example:8443；固定分享地址自动追加 /r/房号/ |
-| ROOM_ICE_SERVERS | WebRTC ICE 配置的 JSON 数组，默认空数组 |
-| ROOM_TURN_URLS | 以逗号分隔的 turn: 或 turns: 中继地址 |
-| ROOM_TURN_SECRET | 与 coturn 的 static-auth-secret 一致的服务器机密；服务按成员签发 12 小时凭据 |
-| ROOM_SESSION_SECONDS | 登录生存期，默认 43200 秒；到期会关闭已建立的 WebSocket 并释放座位 |
-| ROOM_TRUST_PROXY | 设置为 1 后按代理覆盖的 X-Real-IP 限制失败登录。只有代理会清除来访者自带的该头并写入真实来源地址时才启用 |
+| `ROOM_HOST` | 监听地址，默认 `127.0.0.1`（容器或直接局域网监听可用 `0.0.0.0`） |
+| `ROOM_PORT` | 监听端口，默认 `41732` |
+| `ROOM_DATA_DIR` | 持久配置与状态目录，默认 `server/.local` |
+| `ROOM_ID` | 首次初始化使用的 6 至 12 位数字房号 |
+| `ROOM_PASSWORD` | 首次初始化使用的入场密码，最少 8 字符 |
+| `ROOM_ADMIN_PASSWORD` | 房主管理员密码（至少 6 字符）；未设时读取 `ROOM_DATA_DIR/admin-password` |
+| `ROOM_CAPACITY` | 房间人数上限（1 至 50 的整数，默认 12）；设置后覆盖 `room.json` 中持久化的人数上限 |
+| `ROOM_SETUP_MODE` | 设为 `1` 且 `room.json` 尚不存在时，先启动 `/setup` 图形化开房向导 |
+| `ROOM_SETUP_TOKEN` | 可选，预设首次开房向导提交所需的一次性令牌（未设时自动生成并写入 `ROOM_DATA_DIR/setup-token`） |
+| `ROOM_HOST_TOKEN` | 可选，预设 `/setup` 服务端后台首次认证令牌（未设时自动生成并写入 `ROOM_DATA_DIR/host-token`） |
+| `ROOM_PUBLIC_URL` | 对外 HTTPS 源，例如 `https://cinema.example:8443`；固定分享地址自动追加 `/r/房号/` |
+| `ROOM_ICE_SERVERS` | WebRTC ICE 配置的 JSON 数组，默认空数组（`launcher.mjs` / `docker-compose.yml` 默认注入国内多节点 STUN） |
+| `ROOM_TURN_URLS` | 以逗号分隔的 `turn:` 或 `turns:` 中继地址 |
+| `ROOM_TURN_SECRET` | 与 coturn 的 `static-auth-secret` 一致的服务器机密；服务按成员签发 12 小时凭据 |
+| `ROOM_SESSION_SECONDS` | 登录生存期，默认 `43200` 秒（12 小时）；到期会关闭已建立的 WebSocket、SSE 与宿主会话并释放座位 |
+| `ROOM_TRUST_PROXY` | 设为 `1` 后信任反向代理写入的 `X-Real-IP` 与 `X-Forwarded-Proto`。仅当代理剥离来访者自带请求头并由可信网关覆盖写入时才启用 |
+| `CLOUDFLARED_TOKEN` | 可选，`launcher.mjs` 使用 Cloudflare Zero Trust 固定隧道时传入的隧道 Token |
+| `COMMENTARY_PORT` | 本机独立解说对齐服务端口，默认 `41733` |
 
-浏览器默认记住一次成功的本房登录。持久 Cookie cinema_remember_<房号> 包含签名昵称和到期时间，有效期 180 天，仅发往本房所在站点的 /api/。公网使用 Secure、HttpOnly 和 SameSite=Strict。再次加入时可留空密码；用户主动输入的密码始终单独验证。退出会撤销短会话，忘记本房登录会清除设备凭据。房间改密会使旧凭据校验失效。游戏偏好独立保存在当前浏览器。
+浏览器默认记住一次成功的本房登录。持久 Cookie `cinema_remember_<房号>` 包含签名昵称和到期时间，有效期 180 天，仅发往本房所在站点的 `/api/`。HTTPS 站点自动添加 `Secure`，并始终带 `HttpOnly` 和 `SameSite=Strict`。再次加入时可留空密码；用户主动输入的密码始终单独验证。退出会撤销短会话，忘记本房登录会清除设备凭据。房间改密会使旧凭据校验失效。游戏偏好独立保存在当前浏览器。
 
-Linux 可参考 guansai-room.service。模板从 /opt/guansai 读取静态应用与服务器代码，并用 systemd 的 StateDirectory 存储房间。按主机实际 Node 可执行路径调整 ExecStart。/etc/guansai/room.env 仅给予管理员读取权限。
+Linux 可参考 `guansai-room.service`。模板从 `/opt/guansai` 读取静态应用与服务器代码，并用 systemd 的 `StateDirectory` 存储房间。按主机实际 Node 可执行路径调整 `ExecStart`。`/etc/guansai/room.env` 仅给予管理员读取权限。
 
-在已有 HTTPS 入口代理 / 以及 /ws 的 WebSocket Upgrade 到本机上游。保留外部 Host 或把 Host 改写为 127.0.0.1:监听端口。浏览器 Origin 要与 ROOM_PUBLIC_URL 对应。ROOM_PUBLIC_URL 只用来校验和生成链接，域名、TLS 与网络入口由部署者配置。浏览器的麦克风需要 HTTPS 或 localhost。WebRTC 音频经 ICE 协商，可使用 TURN。客户端还可通过同一 HTTPS 入口的 WSS 连接，向指定成员订阅单声道 PCM 兜底音频。
+在已有 HTTPS 入口代理 `/`、`/api/`、`/setup`、`/ws` 与 `/ws-host-screen` 到本机上游。**请保留外部原始 `Host` 头（不要改写为 `127.0.0.1`）**，并在反代层剥离客户端伪造的 `X-Real-IP` / `X-Forwarded-Proto` 后写入真实客户端 IP 与 `https` 协议再开启 `ROOM_TRUST_PROXY=1`。浏览器的麦克风与屏幕共享需要 HTTPS 或 `localhost`。WebRTC 音频经 ICE 协商，可使用 TURN；客户端还可通过同一 HTTPS 入口的 WSS 连接，向指定成员订阅单声道 PCM 兜底音频。
 
 WSS 兜底采用 16 kHz、16 位小端单声道 PCM，每 40 ms 一帧。每个听众与音源独立建立订阅。服务器仅向订阅者转交相应音源的定向帧，在接收端积压时丢弃新音频帧。每条持续传输的订阅约消耗 33 kB/s 的应用层上下行流量，服务器的总需求随同时发言者及其订阅者数增加。
 
-前端退出登录时发送同源 POST /api/logout。此操作撤销该浏览器登录组的会话、释放组内标签占用的座位，并通知其 WebSocket 以 4001 关闭。重复请求仍返回 200；其他独立登录可继续使用。
+前端退出登录时发送同源 `POST /api/logout`。此操作撤销该浏览器登录组的会话、释放组内标签占用的座位、关闭该组的弹幕 SSE 连接，并通知其 WebSocket 以 `4001` 关闭。重复请求仍返回 `200`；其他独立登录可继续使用。
+
+### 首次开房向导与 `/setup` 服务端管理后台
+
+- **首次开房向导（`ROOM_SETUP_MODE=1` 且无 `room.json`）**：启动后生成一次性安全令牌并打印完整 `?token=...` 链接（同时写入 `ROOM_DATA_DIR/setup-token`，权限 `0600`），`POST /api/setup/complete` 必须校验该令牌与来源 `Origin`/`Host`，初始化完成后原子落盘配置文件并在同端口热切换为正式影厅服务。
+- **永久服务端管理后台（`/setup` & `/api/host/*`）**：影厅运行后访问 `/setup` 始终需要凭管理员密码或服务启动时生成的 `host-token`（`ROOM_DATA_DIR/host-token`）换取 `HttpOnly; SameSite=Strict` 会话 Cookie（**不存在基于 `Host: 127.0.0.1` 的免密旁路**）。锁定（`/api/host/lock`）或轮换管理员密码时，服务端会立即递增认证 epoch 并断开旧的 `/ws-host-screen` 连接。
+- 后台支持：内置/自定义直播流预设库（`streams.json`）、虎牙手动备用 FLV（`huya-live-url`）、B 站 `SESSDATA` 验证与加密保存（AES-256-GCM 落盘于 `bili-auth/session.json`）、场次与门票主题编号、人数上限持久化、公网 HTTPS 地址、全房公告、实时成员禁麦/踢出/清场、清空聊天、登录窗隐藏 IP 开关及房主屏幕共享控制。
+
+### 屏幕共享（WebRTC P2P 与可选中继）
+
+- 房主可在 `/setup` 通过 `/ws-host-screen` 发起显示器/窗口/标签页共享；若在后台开启「允许客户端用户发起共享」并配置独立客户端密码（至少 8 位，`scrypt` 哈希存放在 `screen-share.json`），观众可在影厅「设置 → 屏幕共享」验证密码后通过 `/api/screen-share/*` 发起或停止共享。
+- 默认采用 **WebRTC P2P 直连**（视频流量不经过 Cloudflare 隧道或节点），`screen-signal` 信令按角色限制（仅共享者可发 `offer`、仅观看者可发 `answer`）；非 Cloudflare 自建环境也可选服务器 HTTP 中继（`watch-relay.mjs`）。
 
 ### 场次和入场票
 
@@ -39,38 +58,29 @@ WSS 兜底采用 16 kHz、16 位小端单声道 PCM，每 40 ms 一帧。每个�
 
 每次成功进入联机房间，服务端从全场当前尚无在房持票者的座号中等概率抽取一个，签发独立编号的票根。若票座空闲则自动入座；已有观众坐在该处时保留其占座，新持票者在座前站立展示。票面保存入场时的北京时间日期、昵称、支持战队、场名、场号和座位。换座、变更支持战队和管理员改场次均保留原票信息。断开会释放座位，再次成功连接按新的一次入场发票。
 
-### 官播与房内对时
+### 官播、自定义流与房内管理
 
-首次启动默认播放 B 站赛事主台 35（完整房号 21622811）。管理员入房后，在「设置 → 房间管理」输入管理员密码，可以为全房选择 B 站、PGL 英语或虎牙 DANK1NG。观众各自直拉赛事源，在线切台经房间 WebSocket 广播，晚加入或重连时从服务器获取当前频道。频道保存在 `ROOM_DATA_DIR/channel.json`，重启后继续使用。
+- **内置频道**：`huya`（虎牙 DANK1NG）、`zh`（B 站官流 · 玩机器解说，自动静音 B 站原声并接入玩机器解说）、`zh-official`（B 站官流 · 21622811 原声）、`bili1883358196`（B 站 CS-advent）、`en`（PGL 英语），以及 `custom`（自定义 `bili` / `huya` / `hls` / `flv` / `iframe`）。首次启动默认频道为 `zh`。
+- **房间内管理（`/api/admin/*`）**：管理员入房后可在「设置 → 房间管理」输入管理员密码解锁（验证通过后签发 180 天 `HttpOnly; SameSite=Strict` Cookie `cinema_admin_<roomId>`，绑定当前账号 `voiceKey` 与管理员密码，支持手动「取消本机免密」），可在线切台、管理成员（禁麦/踢出）、发布公告、修改人数上限（1–50 人，持久化到 `room.json`）及轮换房间密码。
+- **服务端 B 站 / 虎牙高清解析**：`/api/bili-stream` 与 `/api/bili-advent` 使用服务端加密保存的 `SESSDATA` 拉取高清流（含短时缓存与并发合并，Cookie 永不发往客户端）；`/api/huya-stream` 为当前激活的自定义虎牙房提供匿名签名路线（无需登录态）。
+- **实时弹幕与对齐**：虎牙与 B 站弹幕 SSE（`/api/huya-danmu`、`/api/bili-advent-danmu`）均在建立连接时校验登录态，并在成员被踢、登出或会话过期时立即关闭；解说音频通过 `/api/commentary/*` 转发到本机 `127.0.0.1:COMMENTARY_PORT`；PGL 英语官播通过 `/api/programme/clock` 对齐观看进度。
 
-虎牙直播时，服务端从公开房间页取得短期签名材料，并在每次播放器请求时生成新的 FLV 播放地址；网页数据允许短暂缓存，签名仍逐请求计算。管理员切台后各客户端和新入房客户端都会请求新地址，断线重连时也会刷新。正常播放中的连接不会因为例行检查被中断。原接口返回的线路仍作为回退；官网页面或签名协议变化、网络和平台限制可能导致无法直连。回放仍使用原有处理方式。
+### 内部说明：传统 HTTP 中继（`watch-relay.mjs`）
 
-虎牙高清直播默认显示 10188 实时弹幕，播放器右上角可单独关闭或开启弹幕。房间服务按需共用一条虎牙弹幕连接，只向已登录用户转发文本，最后一位订阅者离开后关闭连接，不保存弹幕。弹幕字号按 1920 宽画面的 24 像素设计，使用常规字重，只占画面上方四分之一，不透明度 75%（透明度 25%），有内容时最高按每秒 60 次刷新；每条文字只栅格化一次，滚动复用位图，空屏或关闭时停止动画回调与纹理更新，同屏数量受限制。普通影厅视角和放大观赛都显示弹幕；仅实时直播使用该机制，官方播放器与回放继续使用其原有行为。由于直播视频存在缓冲，弹幕与画面的时间可能有偏差。弹幕协议的适配来源及许可证见 `server/HUYA-DANMU-LICENSE.txt`。
+`watch-relay.mjs` 与 `watch-sync.js` 为早期 VP8/Opus WebM 切片 HTTP 中继实现。当前主页面已不再默认加载 `watch-sync.js`；配置房间管理员后，普通观众无法直接开启传统标签页共享，仅当房主在「屏幕共享」中显式选择 `relay` 传输模式时由受控权限通道复用该中继管道。`watch-sync.js` 暂保留以支持 `server/watch-quality.test.mjs` 的画质基准测试。
 
-启动服务前，在私有数据目录创建只有服务账号可读的 `admin-password` 文件，或通过 `ROOM_ADMIN_PASSWORD` 环境变量提供口令。关闭管理面板后会撤销授权，同一会话的授权最长十分钟。个人音量和画质设置仍对每位观众开放。
+### 测试
 
-房间后端把已登录观众的 /api/commentary/ 请求交给本机 127.0.0.1:41733 的独立服务。用 node server/commentary-worker.mjs 启动，需要 FFmpeg、FFprobe 和支持斗鱼的 Streamlink 8.5+。也可用 server/Commentary.Dockerfile 构建独立运行环境。主服务和解说服务可通过同一个 COMMENTARY_PORT 更改端口。首次请求开始检测玩机器（靓号 6657、真实房号 6979222），最后一位观众离开后约一分钟停止拉流。解说服务只向观众提供 AAC 音频和对时响应。入房后先静音确认开播状态。玩机器实播期间，B 站官播持续静音；两路画面对齐且音频已缓冲后播放玩机器解说，失去同步或缓冲时静音等待。确认轮播或下播后恢复 B 站原声。自有 HLS 播放器显示视频本身，降级到平台播放器时可显示其原生弹幕。
+运行全部 25 组非浏览器单元与服务端集成测试（在临时目录和随机本地端口验证 1–50 人容量、凭据、座位冲突和释放、信令转发、管理权限、向导/后台鉴权与重启持久化）：
 
-选择 PGL 英语官播的已入房客户端通过同源 POST /api/programme/clock 交换节目 ID 和播放器实际进度。服务器以首个稳定播放者的位置后退 6 秒建立共同时间线。客户端以官方 DVR 接口纠偏，连续两次测得误差不超过 350 毫秒才回报跟随成功。仅当同节目两人以上都报告近期对齐、且各端的相对进度跨度不超过 350 毫秒时，界面显示「官播进度已对齐」。这项检测衡量节目进度，显示器实际首现同一帧的时差需要单独测量。
+~~~sh
+npm test --prefix server
+~~~
 
-### 旧客户端的标签页共享接口
-
-配置房间管理员后，服务端会拒绝启动旧的标签页共享。以下说明适用于未配置管理员且仍在使用旧客户端的部署。
-
-在线房间成员可自愿发起一个 VP8/Opus WebM 源。共享者独占一次发布，串行上传原始 MediaRecorder 字节。接口以登录会话、房间成员身份和随机发布密钥识别上传者；观看者从同一时间轴取初始化数据和连续 Cluster。源成员离开或主动停止后立即清空窗口，20 秒未上传或 25 秒未产生新媒体时间也会结束发布。
-
-每个上传请求上限为 768 KiB。内存窗口最多保留 45 秒、12 MiB、320 个 Cluster，从可独立解码的 VP8 关键帧开始。媒体不写入磁盘。部署时反向代理的请求体上限应允许 768 KiB；禁用视频 API 缓存。单人或双人开播时请求 1080p、30 帧/秒，视频目标 2.30 Mbit/s，音频 80 kbit/s。更多观众在开播时按人数分配码率，实际清晰度取决于上游信号、设备和网络。房主优先从本机回放相同录制字节，服务器向其他观看者分别发送媒体。实际带宽随节目内容、网络和使用人数变化。
-
-观看端从 status.playout 读取统一的节目时钟。服务器积累 4.5 秒节目后启播，距可读尾部保留 1.2 秒。上传停顿触及上限时房间停表，补足 1.8 秒共同余量后恢复。迟到的浏览器可用 count=12 批取连续 Cluster，并按响应头 X-Watch-Next-Seq 继续读取。
-
-恰好两位在线成员共看时，播放器另报当前源和本地连续缓冲区。迟到者或余量低于 0.52 秒的一方可触发共同暂停；两端都覆盖冻结的节目位置及其后约 1.95 秒才一起继续。单次等待最长 19 秒，每分钟最多触发两次。隐藏、离开或超过 8 秒没有反馈的成员不再拖住另一方；持续填不满缓冲的成员可在本地追赶。
-
-用 `node --test server/room.test.mjs server/webm-window.test.mjs` 运行权限、顺序上传、中途随机访问和窗口淘汰测试。安装 FFmpeg 可验证重封装后的视频和音频解码。用 `node --test server/watch-browser.test.mjs` 验证 Chromium MediaRecorder 与中途 MSE 播放；Windows 默认检测 Edge，其他环境可设置 CHROME_BIN。
-
-运行 node --test server/room.test.mjs 会在临时目录和随机本地端口验证 12 人限制、凭据、座位冲突和释放、信令转发、状态同步及重启。
+浏览器端测试在 `server/*-browser.test.mjs`（需本地安装 Chromium/Edge 与 Playwright）。
 
 ## 部署示例
 
-固定入口形如 `https://<YOUR_SERVER_IP>:80/r/<ROOM_ID>/`。影厅使用独立容器 guansai-cinema，复用 `node:22-alpine` 镜像，后端监听 `127.0.0.1:41732`。运行代码只读挂载到 `/app`，房间凭据位于同级受限 `state` 目录，更新时保留 `state` 和 `app.env`。
+固定入口形如 `https://<YOUR_SERVER_IP>:80/r/<ROOM_ID>/`。影厅使用独立容器 `guansai-cinema`，复用 `node:22-alpine` 镜像，后端监听 `127.0.0.1:41732`。运行代码只读挂载到 `/app`，房间凭据位于同级受限 `state` 目录，更新时保留 `state` 和 `app.env`。
 
-公网入口由 guansai-ingress.service 提供，同一 TCP 端口接收加密的游戏连接及证书签发所需的 HTTP-01 请求。证书的续期由 guansai-ingress-renew.timer 管理。应用未启用 ROOM_TRUST_PROXY，语音直连使用 STUN。直连失败时，接收者通过已认证的房间 WebSocket 向特定发言者订阅语音，接收端继续处理距离、方向与遮挡。在房内成员面板勾选“语音固定走房间中继”可以手动使用这一路径。
+公网入口由 `guansai-ingress.service` 提供，同一 TCP 端口接收加密的游戏连接及证书签发所需的 HTTP-01 请求，证书续期由 `guansai-ingress-renew.timer` 管理。若采用 Caddy/Nginx HTTPS 反代，请确保反代层覆盖写入真实 `X-Real-IP` 与 `X-Forwarded-Proto` 后再开启 `ROOM_TRUST_PROXY=1`。语音直连使用 STUN，直连失败时客户端可通过已认证的房间 WebSocket 订阅单声道 PCM 兜底音频。

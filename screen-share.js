@@ -586,6 +586,7 @@
       }, 2000);
     } else {
       let timer = null, ms = null, sb = null, urlObj = '', seq = -1, watchId = '', initDone = false;
+      const abortCtrl = new AbortController();
       const chunks = [];
       function flush() {
         if (!sb || sb.updating || !chunks.length || closed) return;
@@ -598,15 +599,22 @@
       async function poll() {
         if (closed) return;
         try {
-          const res = await fetch('/api/watch/status', { cache: 'no-store' });
+          const res = await fetch('/api/watch/status', { cache: 'no-store', signal: abortCtrl.signal });
           if (!res.ok || closed) return;
           const st = await res.json();
           if (!st.active || !st.ready || closed) return;
           if (watchId !== st.id) {
             watchId = st.id;
             initDone = false;
+            chunks.length = 0;
             seq = Math.max(0, st.lastSeq - 2);
             if (!window.MediaSource || !MediaSource.isTypeSupported(st.mime)) return;
+            sb?.removeEventListener('updateend', flush);
+            sb = null;
+            if (urlObj) {
+              URL.revokeObjectURL(urlObj);
+              urlObj = '';
+            }
             ms = new MediaSource();
             urlObj = URL.createObjectURL(ms);
             video.srcObject = null;
@@ -617,11 +625,11 @@
               sb.mode = 'segments';
               sb.addEventListener('updateend', flush);
               flush();
-            });
+            }, { once: true });
             video.play().catch(() => {});
           }
           if (sb && !initDone) {
-            const initRes = await fetch(`/api/watch/init?id=${encodeURIComponent(watchId)}`, { cache: 'no-store' });
+            const initRes = await fetch(`/api/watch/init?id=${encodeURIComponent(watchId)}`, { cache: 'no-store', signal: abortCtrl.signal });
             if (initRes.ok) {
               chunks.push(await initRes.arrayBuffer());
               initDone = true;
@@ -629,7 +637,7 @@
             }
           }
           if (sb && initDone && seq <= st.lastSeq) {
-            const cRes = await fetch(`/api/watch/chunk?id=${encodeURIComponent(watchId)}&seq=${seq}&count=4`, { cache: 'no-store' });
+            const cRes = await fetch(`/api/watch/chunk?id=${encodeURIComponent(watchId)}&seq=${seq}&count=4`, { cache: 'no-store', signal: abortCtrl.signal });
             if (cRes.ok) {
               const nextHeader = Number(cRes.headers.get('x-watch-next-seq'));
               chunks.push(await cRes.arrayBuffer());
@@ -646,16 +654,26 @@
             }
           }
         } catch {}
+        finally {
+          if (!closed) timer = setTimeout(poll, 450);
+        }
       }
-      timer = setInterval(poll, 450);
       void poll();
       relayStop = () => {
-        clearInterval(timer);
+        clearTimeout(timer);
+        abortCtrl.abort();
+        sb?.removeEventListener('updateend', flush);
+        sb = null;
+        ms = null;
         if (video) {
           video.pause();
           video.removeAttribute('src');
+          video.load();
         }
-        if (urlObj) URL.revokeObjectURL(urlObj);
+        if (urlObj) {
+          URL.revokeObjectURL(urlObj);
+          urlObj = '';
+        }
       };
     }
 

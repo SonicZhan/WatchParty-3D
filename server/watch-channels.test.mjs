@@ -40,3 +40,75 @@ test('the room channel drives direct playback without tab capture and stale play
   assert.equal(current(),'bili1883358196');
   assert.equal(new URL(src).searchParams.get('roomChannel'),'1');
 });
+
+test('room-client applyRoomChannel accepts zh-official (C2) and huya-source rejects dangerous URLs (C1)', () => {
+  const clientCode = readFileSync(new URL('../room-client.js', import.meta.url), 'utf8');
+  assert.match(clientCode, /\['zh','zh-official','en','huya','bili1883358196','custom'\]\.includes\(channel\)/);
+
+  const huyaSourceCode = readFileSync(new URL('../huya-source.js', import.meta.url), 'utf8');
+  const createEl = tag => ({
+    tagName: tag.toUpperCase(),
+    style: {},
+    addEventListener() {},
+    remove() {},
+    pause() {},
+    load() {},
+    removeAttribute() {},
+    canPlayType() { return ''; },
+    play: async () => {},
+  });
+  const stageEl = {
+    style: {},
+    children: [],
+    append(node) { this.children.push(node); },
+    replaceChildren() { this.children = []; },
+  };
+  const statusEl = { textContent: '' };
+  const byId = { player: stageEl, status: statusEl };
+
+  for (const [customType, badUrl] of [
+    ['iframe', 'javascript://localhost/%0aalert(document.domain)'],
+    ['iframe', 'data://localhost/text/html,<script>alert(1)</script>'],
+    ['iframe', 'http://evil.example/embed'],
+    ['iframe', 'https://user:pass@example.com/embed'],
+    ['hls', 'javascript://localhost/%0aalert(1)'],
+    ['flv', 'http://evil.example/live.flv'],
+  ]) {
+    stageEl.children = [];
+    statusEl.textContent = '';
+    const windowObj = {
+      addEventListener() {},
+      removeEventListener() {},
+      location: new URL('https://cinema.test/huya-source.html?lang=custom&customType=' + customType + '&customUrl=' + encodeURIComponent(badUrl)),
+      screen: { width: 1920, height: 1080 },
+      devicePixelRatio: 1,
+      innerWidth: 1920,
+      innerHeight: 1080,
+      parent: null,
+    };
+    windowObj.parent = windowObj;
+    runInNewContext(huyaSourceCode, {
+      window: windowObj,
+      parent: windowObj,
+      location: windowObj.location,
+      screen: windowObj.screen,
+      devicePixelRatio: 1,
+      innerWidth: 1920,
+      innerHeight: 1080,
+      addEventListener() {},
+      document: {
+        referrer: 'not-a-valid-url',
+        getElementById: id => byId[id],
+        createElement: createEl,
+      },
+      URL,
+      URLSearchParams,
+      AbortController,
+      navigator: {},
+      setTimeout,
+      clearTimeout,
+    });
+    assert.equal(stageEl.children.length, 0, `${customType} should reject ${badUrl}`);
+    assert.equal(statusEl.textContent, '自定义直播链接无效');
+  }
+});

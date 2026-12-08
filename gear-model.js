@@ -39,6 +39,7 @@
   const texLoader = typeof THREE !== 'undefined' ? new THREE.TextureLoader() : null;
   const jerseyTextures = new Map();
   const customTextures = new Map();
+  const MAX_CUSTOM_TEXTURES = 32;
   const sharedGeos = new Map();
 
   function getSharedGeo(key, build) {
@@ -69,7 +70,12 @@
 
   function customJerseyTexture(teamName) {
     const key = String(teamName || '').trim().slice(0, 24);
-    if (customTextures.has(key)) return customTextures.get(key);
+    if (customTextures.has(key)) {
+      const hit = customTextures.get(key);
+      customTextures.delete(key);
+      customTextures.set(key, hit);
+      return hit;
+    }
     const canvas = document.createElement('canvas');
     canvas.width = 512; canvas.height = 512;
     const ctx = canvas.getContext('2d');
@@ -114,6 +120,12 @@
     tex.anisotropy = 4;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
+    if (customTextures.size >= MAX_CUSTOM_TEXTURES) {
+      const oldestKey = customTextures.keys().next().value;
+      const oldestTex = customTextures.get(oldestKey);
+      customTextures.delete(oldestKey);
+      oldestTex?.dispose?.();
+    }
     customTextures.set(key, tex);
     return tex;
   }

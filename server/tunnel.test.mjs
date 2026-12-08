@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -11,6 +12,10 @@ import {
   ensureCloudflared,
   extractTunnelUrl,
   formatProgressBar,
+  formatTunnel429Help,
+  isTunnelRateLimited,
+  startNamedTunnel,
+  startQuickTunnel,
   validBinaryHeader,
 } from './tunnel.mjs';
 
@@ -106,4 +111,60 @@ test('ensureCloudflared fails over across bad mirrors, validates magic header, e
   });
   assert.equal(cachedPath, binPath);
   assert.equal(hits.fail, 1);
+});
+
+test('isTunnelRateLimited, formatTunnel429Help, startNamedTunnel validation, and quick tunnel retries', async t => {
+  assert.equal(isTunnelRateLimited('quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed'), true);
+  assert.equal(isTunnelRateLimited('connected normally'), false);
+  assert.match(formatTunnel429Help(), /429/);
+  assert.match(formatTunnel429Help(), /Token/);
+
+  await assert.rejects(() => startNamedTunnel({ binaryPath: process.execPath, token: 'bad token' }), /Token 无效/);
+
+  const dir = await mkdtemp(path.join(tmpdir(), 'guansai-tunnel-retry-'));
+  const counterFile = path.join(dir, 'count.txt');
+  const scriptFile = path.join(dir, 'fake-cf.mjs');
+  await writeFile(counterFile, '0');
+  await writeFile(scriptFile, `
+    import { readFileSync, writeFileSync } from 'node:fs';
+    const n = Number(readFileSync(${JSON.stringify(counterFile)}, 'utf8')) + 1;
+    writeFileSync(${JSON.stringify(counterFile)}, String(n));
+    if (process.env.FORCE_429 === '1' || n === 1) {
+      console.error('quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed');
+      process.exit(1);
+    }
+    console.error('INF |  https://Retry-Success-123.trycloudflare.com  |');
+    setInterval(() => {}, 1000);
+  `);
+  t.after(async () => {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  // Attempt 1 simulates 429 exit; attempt 2 returns a trycloudflare URL
+  const tunnel = await startQuickTunnel({
+    binaryPath: 'mock-cf',
+    localUrl: 'http://127.0.0.1:41732',
+    maxAttempts: 2,
+    retryDelayMs: 50,
+    log: () => {},
+    spawnProc: (_bin, _args, opts) => spawn(process.execPath, [scriptFile], opts),
+  });
+  assert.equal(tunnel.url, 'https://retry-success-123.trycloudflare.com');
+  tunnel.stop();
+
+  // Persistent 429 throws CLOUDFLARE_429 with actionable help
+  await assert.rejects(
+    () => startQuickTunnel({
+      binaryPath: 'mock-cf',
+      localUrl: 'http://127.0.0.1:41732',
+      maxAttempts: 2,
+      retryDelayMs: 30,
+      log: () => {},
+      spawnProc: (_bin, _args, opts) => spawn(process.execPath, [scriptFile], {
+        ...opts,
+        env: { ...process.env, FORCE_429: '1' },
+      }),
+    }),
+    err => err.code === 'CLOUDFLARE_429' && /429/.test(err.message) && /Token/.test(err.message),
+  );
 });

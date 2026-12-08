@@ -4,6 +4,31 @@
 
 ---
 
+## [v1.2.0] - 2026-12-08
+
+### 新增功能 / Added
+- **永久 `/setup` 服务端后台管理控制台**（`setup.html`、`server/host-console.mjs`、`server/room.mjs`、`server/room-setup.mjs`）：
+  - 初始化完成后，`http://127.0.0.1:41732/setup` 持续作为服务端图形管理后台（本机 `127.0.0.1`/`localhost` 无代理转发头免密直进，经公网反代或隧道远程访问需通过管理员密码签发 `HttpOnly; SameSite=Strict` 会话 Cookie 解锁）；
+  - 支持官网内置频道一键切换、**自定义直播流预设库**增删改存与粘贴链接自动识别、虎牙手动备用 FLV 源、场次与门票主题编号编辑、人数上限与公网 HTTPS 域名持久化（修复修改房间密码时重置人数与域名配置的问题）、全房顶部公告、在线观众禁麦/踢出/清场、清空聊天记录及热更新房间/管理员密码。
+- **WebRTC P2P 高清屏幕共享（`/setup` 与影厅设置同步支持）**（`server/screen-share.mjs`、`screen-share.js`、`broadcast.js`、`index.html`、`room-ui.css`、`settings.js`、`room-client.js`、`watch-controls.js`、`setup.html`）：
+  - **默认采用 WebRTC P2P 直连**（视频流不经过 Cloudflare 代理，规避免费 CDN/Quick Tunnel 条款与 200 并发限制），并在非 Cloudflare 自建/局域网环境中保留可选服务器 HTTP 中继与自动代理侦测提醒；
+  - 房主可在 `/setup`「屏幕共享」标签页一键共享整个显示器、应用窗口或浏览器标签页（支持系统/标签页声音），强制中断或接管他人共享；
+  - 支持开启 **允许客户端用户发起屏幕共享** 与独立 **客户端共享权限密码**（`scrypt` 加密存储于 `data/screen-share.json`，每分钟 6 次防爆破限流）；
+  - 客户端设置左侧新增独立 **「屏幕共享」** 标签页，可输入密码解锁并自定义 **总带宽上限（7.5–100 Mbps，默认 15）**、**单路码率上限（1.5–10 Mbps，默认 2.5）**、采集清晰度预设（`1080p30` / `1080p60` / `2K30`）与编码策略（`清晰优先 VP9/AV1` / `流畅优先 H.264 硬件`）；
+  - 注入 `degradationPreference: 'maintain-resolution'`、SDP 高码率直起与 Opus 立体声参数、`VideoTexture` 各向异性过滤以及实时分辨率/帧率/码率/编码监控。
+- **自定义虎牙房间号免登录提取**（`server/room-admin.mjs`、`server/huya-live.mjs`、`server/room.mjs`、`huya-programme.js`、`huya-source.js`）：
+  - 自定义直播源新增「虎牙直播间号」，支持输入纯数字房号、字母短链房号或直接粘贴 `huya.com/<room>` 链接，由服务端匿名解析并签名原生 FLV/HLS 路线，无需用户登录态。
+- **B 站服务端高清 `SESSDATA` 分发与双官流拆分**（`server/bili-advent.mjs`、`bili-advent.js`、`bili-programme.js`、`huya-source.js`、`setup.html`）：
+  - 将原 B 站官流拆分为 **「B站官流 · 玩机器解说」**（官流静音 + 玩机器解说）与 **「B站官流 · 原声」**（21622811 原声不静音）；
+  - 支持在 `/setup` 配置并验证服务端 B 站 `SESSDATA`（仅加密存放在服务端，绝不下发客户端），为同房观众统一分发 1080P/原画高清流，未配置时显示醒目提醒。
+
+### 优化与修复 / Improved & Fixed
+- **Cloudflare Quick Tunnel 429 容错与固定隧道 Token 模式**（`server/tunnel.mjs`、`server/launcher.mjs`）：增加 429 限流自动退避重试与中文排查引导，新增 `[3] Cloudflare 固定隧道 Token` 启动选项，并在穿透失败时提供 `[R]` 重试 / `[T]` 换固定 Token / `[2]` 切换本机开房交互菜单。
+- **登录弹窗精简与可配置隐藏 IP 中继选项**（`index.html`、`room-client.js`、`room-ui.css`、`server/room.mjs`）：移除第三方社团登录入口与页脚联动信息，服务端新增「在客户端登录弹窗中隐藏 IP 隐私中继选项」持久化开关。
+- **单测与 CI 覆盖扩充**（`server/screen-share.test.mjs`、`server/huya-live.test.mjs`、`server/setup-wizard.test.mjs`、`server/tunnel.test.mjs`、`server/watch-channels.test.mjs`、`server/bili-advent.test.mjs`、`.github/workflows/ci.yml`）：新增 24 组 CI 非浏览器测试（92 项用例全部通过）。
+
+---
+
 ## [v1.1.0] - 2026-12-08
 
 ### 新增与体验升级 / Added & Improved

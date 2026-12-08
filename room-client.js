@@ -29,7 +29,7 @@ function playerNameLabels(peers) {
   return labels;
 }
 
-function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, onMark, onMarksReset, onSelfNameLabel, onMicFeedback}) {
+function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, onMark, onMarksReset, onSelfNameLabel, onMicFeedback, onScreenShareState}) {
   const el = id => document.getElementById(id);
   const dialog = el('room-dialog'), form = el('room-login'), bar = el('room-bar');
   const message = el('room-message'), mode = el('voice-mode');
@@ -42,9 +42,14 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   el('room-roster').append(bar);
   let lastMicOpen = null, voiceOverlayFrame = 0;
   const settings = window.cinemaSettings;
-  const hideInput = el('room-hide-ip'), relayInput = el('voice-relay');
+  const hideInput = el('room-hide-ip'), hideIpRow = el('room-hide-ip-row'), relayInput = el('voice-relay');
   try { hideInput.checked = localStorage.getItem('cinema-hide-ip') === '1'; } catch {}
   let requirePrivacy = false, manualRelay = false;
+  function applyLoginOptions(info) {
+    const hideOpt = Boolean(info?.hideIpOption);
+    if (hideIpRow) hideIpRow.hidden = hideOpt;
+    if (hideOpt && hideInput) hideInput.checked = false;
+  }
   const teamInput = el('room-team'), customInput = el('room-custom-team'), colorInput = el('room-color');
   const customOption = '__custom__';
   teamInput.add(new Option('选择本场支持战队', ''));
@@ -367,6 +372,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     if (!selfId && !dialog.open) {
       readProfile();
       if (roomInfo) {
+        applyLoginOptions(roomInfo);
         const rememberBox = el('room-remember');
         if (rememberBox) rememberBox.checked = !hasPromptLogin(roomInfo.roomId);
         applyRememberedPasswordMask(roomInfo.rememberedName);
@@ -499,6 +505,10 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     voice.setPtt(false);
     voice.setPeers([]);
     voice.setIdentity('');
+    stopScreenShareClient(false);
+    stopScreenShareReceiver();
+    ssState = { active: false };
+    renderScreenShareUI();
     for (const id of peers.keys()) audience.remove(id);
     peers.clear();
     renderVoiceOverlay();
@@ -524,6 +534,306 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     const barEl = el('room-announcement');
     if (barEl) barEl.hidden = true;
   });
+
+  // Screen sharing controller (WebRTC P2P direct default + optional HTTP relay)
+  const ssStatusText = el('screen-share-status-text');
+  const ssMeta = el('screen-share-meta');
+  const ssPwGroup = el('screen-share-password-group');
+  const ssPwInput = el('screen-share-password');
+  const ssUnlockBtn = el('screen-share-unlock');
+  const ssAuthBadge = el('screen-share-auth-badge');
+  const ssAudioCheck = el('screen-share-audio');
+  const ssStartBtn = el('screen-share-start');
+  const ssStopBtn = el('screen-share-stop');
+  const ssMsg = el('screen-share-message');
+  const syncedVideo = el('synced-program');
+  let ssConfig = { allowClientShare: false, passwordConfigured: false, maxBandwidthMbps: 15, maxBitrateMbps: 2.5, transport: 'p2p' };
+  let ssState = { active: false };
+  let ssUnlocked = false;
+  let ssIceServers = [];
+  let ssPublisher = null, ssPublisherSessionId = '';
+  let ssReceiver = null, ssReceiverSessionId = '', ssLiveStats = null;
+  let ssBusy = false;
+
+  function setScreenShareMsg(text = '', isError = false) {
+    if (!ssMsg) return;
+    ssMsg.textContent = text;
+    ssMsg.style.color = isError ? '#ff9d94' : '#9be39b';
+  }
+  function updateScreenShareConfig(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
+    const prevConfigured = ssConfig.passwordConfigured;
+    ssConfig = {
+      allowClientShare: Boolean(cfg.allowClientShare),
+      passwordConfigured: Boolean(cfg.passwordConfigured),
+      maxBandwidthMbps: Number(cfg.maxBandwidthMbps) || 15,
+      maxBitrateMbps: Number(cfg.maxBitrateMbps) || 2.5,
+      transport: cfg.transport === 'relay' ? 'relay' : 'p2p',
+    };
+    if (!ssConfig.allowClientShare || !ssConfig.passwordConfigured) ssUnlocked = false;
+    else if (!prevConfigured && ssConfig.passwordConfigured) ssUnlocked = false;
+    renderScreenShareUI();
+  }
+  function stopScreenShareReceiver() {
+    if (ssReceiver) {
+      ssReceiver.stop();
+      ssReceiver = null;
+    }
+    ssReceiverSessionId = '';
+  }
+  function stopScreenShareClient(notifyServer = true) {
+    const activeSid = ssPublisherSessionId;
+    if (ssPublisher) {
+      ssPublisher.stop();
+      ssPublisher = null;
+    }
+    ssPublisherSessionId = '';
+    if (syncedVideo) delete syncedVideo.dataset.localPreview;
+    if (notifyServer && activeSid) {
+      if (selfId) send({ type: 'screen-share-stop', sessionId: activeSid });
+      fetch('/api/screen-share/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: activeSid }),
+      }).catch(() => {});
+    }
+  }
+  function applyScreenShareState(nextState) {
+    if (!nextState || typeof nextState !== 'object') return;
+    updateScreenShareConfig(nextState);
+    ssState = nextState;
+    if (nextState.active) {
+      if (ssPublisher && nextState.sharerId === selfId && nextState.sessionId === ssPublisherSessionId) {
+        onScreenShareState?.(true, nextState);
+        renderScreenShareUI();
+        return;
+      }
+      stopScreenShareClient(false);
+      if (ssReceiverSessionId !== nextState.sessionId && syncedVideo && window.createScreenShareReceiver) {
+        stopScreenShareReceiver();
+        ssReceiverSessionId = nextState.sessionId;
+        delete syncedVideo.dataset.localPreview;
+        ssReceiver = window.createScreenShareReceiver({
+          video: syncedVideo,
+          sessionId: nextState.sessionId,
+          sharerId: nextState.sharerId,
+          transport: nextState.transport || ssConfig.transport,
+          iceServers: ssIceServers,
+          maxBitrateMbps: nextState.maxBitrateMbps || ssConfig.maxBitrateMbps,
+          sendSignal: payload => {
+            if (selfId) send({ type: 'screen-signal', ...payload });
+          },
+          onStats: st => {
+            ssLiveStats = st;
+            window.dispatchEvent(new CustomEvent('cinema-screen-stats', { detail: st }));
+            renderScreenShareUI();
+          },
+        });
+      }
+      onScreenShareState?.(true, nextState);
+    } else {
+      ssLiveStats = null;
+      stopScreenShareReceiver();
+      if (ssPublisher) stopScreenShareClient(false);
+      onScreenShareState?.(false, null);
+    }
+    renderScreenShareUI();
+  }
+  function renderScreenShareUI() {
+    if (!ssStatusText) return;
+    const isSharingSelf = Boolean(ssPublisher && ssState?.active && ssState.sharerId === selfId);
+    const transportText = ssConfig.transport === 'relay' ? '服务器 HTTP 中继' : 'WebRTC P2P 直连（不走 Cloudflare 媒体代理）';
+    if (ssState?.active) {
+      ssStatusText.textContent = isSharingSelf ? '你正在共享屏幕' : `${ssState.sharerName || '房主'} 正在共享屏幕`;
+      ssStatusText.style.color = '#7ee787';
+    } else if (!selfId) {
+      ssStatusText.textContent = '加入联机房间后可使用屏幕共享';
+      ssStatusText.style.color = '#c9b5a4';
+    } else if (!ssConfig.allowClientShare) {
+      ssStatusText.textContent = '当前仅房主可开启共享（可正常观看）';
+      ssStatusText.style.color = '#f2cc60';
+    } else {
+      ssStatusText.textContent = '房间空闲 · 已开放客户端共享';
+      ssStatusText.style.color = '#79c0ff';
+    }
+    if (ssMeta) {
+      const liveText = ssState?.active && ssLiveStats?.width && ssLiveStats?.height
+        ? ` ｜ 实时：${ssLiveStats.width}×${ssLiveStats.height} ${ssLiveStats.fps || 0}fps ${ssLiveStats.kbps ? (ssLiveStats.kbps / 1000).toFixed(1) + ' Mbps ' : ''}${ssLiveStats.codec || ''}`
+        : '';
+      ssMeta.textContent = `传输方式：${transportText} ｜ 服务端允许上限：总带宽 ${ssConfig.maxBandwidthMbps.toFixed(1)} Mbps · 单路 ${ssConfig.maxBitrateMbps.toFixed(1)} Mbps${liveText}`;
+    }
+    if (ssPwGroup) {
+      ssPwGroup.hidden = !ssConfig.allowClientShare;
+    }
+    if (ssAuthBadge) {
+      if (!ssConfig.allowClientShare) ssAuthBadge.textContent = '房主尚未开启客户端共享';
+      else if (!ssConfig.passwordConfigured) ssAuthBadge.textContent = '房主尚未配置共享权限密码';
+      else if (ssUnlocked) ssAuthBadge.textContent = '权限密码已验证通过（点击下方即可弹窗选屏幕）';
+      else ssAuthBadge.textContent = '请输入房主提供的共享权限密码';
+    }
+    if (ssStartBtn) {
+      ssStartBtn.hidden = isSharingSelf;
+      const busyByOther = Boolean(ssState?.active && !isSharingSelf);
+      ssStartBtn.disabled = ssBusy || !selfId || !ssConfig.allowClientShare || !ssConfig.passwordConfigured || busyByOther;
+    }
+    if (ssStopBtn) {
+      ssStopBtn.hidden = !isSharingSelf;
+      ssStopBtn.disabled = ssBusy;
+    }
+    if (ssUnlockBtn) {
+      ssUnlockBtn.disabled = ssBusy || !selfId || !ssConfig.allowClientShare || !ssConfig.passwordConfigured;
+    }
+  }
+  async function syncScreenShareStatus() {
+    if (!selfId) return;
+    try {
+      const res = await fetch('/api/screen-share/status', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      ssUnlocked = Boolean(data.unlocked);
+      applyScreenShareState(data);
+    } catch {}
+  }
+  async function unlockScreenShare(password) {
+    const res = await fetch('/api/screen-share/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      ssUnlocked = false;
+      renderScreenShareUI();
+      throw new Error(body.message || '共享权限密码验证失败');
+    }
+    ssUnlocked = true;
+    renderScreenShareUI();
+    return body;
+  }
+  ssUnlockBtn?.addEventListener('click', async () => {
+    const pw = ssPwInput?.value || '';
+    if (!pw) { setScreenShareMsg('请先输入共享权限密码', true); ssPwInput?.focus(); return; }
+    ssBusy = true;
+    renderScreenShareUI();
+    try {
+      await unlockScreenShare(pw);
+      if (ssPwInput) ssPwInput.value = '';
+      setScreenShareMsg('验证成功！现在可以点击「开始共享屏幕」。');
+    } catch (err) {
+      setScreenShareMsg(err.message, true);
+    } finally {
+      ssBusy = false;
+      renderScreenShareUI();
+    }
+  });
+  ssStartBtn?.addEventListener('click', async () => {
+    if (ssBusy || !selfId) return;
+    if (!window.captureDisplayMedia || !window.createScreenSharePublisher) {
+      setScreenShareMsg('屏幕共享模块未就绪，请刷新页面后重试', true);
+      return;
+    }
+    ssBusy = true;
+    renderScreenShareUI();
+    let stream = null;
+    try {
+      if (!ssUnlocked) {
+        const pw = ssPwInput?.value || '';
+        if (!pw) {
+          throw new Error('请先输入并验证共享权限密码');
+        }
+        await unlockScreenShare(pw);
+        if (ssPwInput) ssPwInput.value = '';
+      }
+      const curSettings = settings?.get() || {};
+      const preset = curSettings.screenPreset || '1080p30';
+      const qualityMode = curSettings.screenQualityMode || 'detail';
+      setScreenShareMsg('请在浏览器弹窗中选择要共享的屏幕、窗口或标签页…');
+      stream = await window.captureDisplayMedia({ includeAudio: ssAudioCheck?.checked !== false, preset });
+      const reqBw = Math.min(ssConfig.maxBandwidthMbps, curSettings.screenBandwidthMbps || 15);
+      const reqBr = Math.min(ssConfig.maxBitrateMbps, curSettings.screenBitrateMbps || 2.5);
+      const startRes = await fetch('/api/screen-share/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          maxBandwidthMbps: Math.max(7.5, reqBw),
+          maxBitrateMbps: Math.max(1.5, reqBr),
+        }),
+      });
+      const data = await startRes.json().catch(() => ({}));
+      if (!startRes.ok) {
+        if (startRes.status === 403) ssUnlocked = false;
+        throw new Error(data.message || '无法发起屏幕共享');
+      }
+      stopScreenShareReceiver();
+      ssPublisherSessionId = data.state.sessionId;
+      ssIceServers = data.iceServers || ssIceServers;
+      const captured = stream;
+      stream = null;
+      ssPublisher = window.createScreenSharePublisher({
+        stream: captured,
+        sessionId: ssPublisherSessionId,
+        peerId: selfId,
+        transport: data.state.transport,
+        iceServers: ssIceServers,
+        maxBandwidthMbps: data.state.maxBandwidthMbps,
+        maxBitrateMbps: data.state.maxBitrateMbps,
+        preset,
+        qualityMode,
+        sendSignal: payload => { if (selfId) send({ type: 'screen-signal', ...payload }); },
+        onStats: st => {
+          ssLiveStats = st;
+          window.dispatchEvent(new CustomEvent('cinema-screen-stats', { detail: st }));
+          renderScreenShareUI();
+        },
+        onEnded: reason => {
+          ssLiveStats = null;
+          stopScreenShareClient(true);
+          onScreenShareState?.(false, null);
+          ssState = { ...ssState, active: false };
+          setScreenShareMsg(reason === 'browser_track_ended' ? '屏幕共享已停止' : '屏幕共享连接已结束');
+          renderScreenShareUI();
+        },
+      });
+      for (const vid of data.viewerIds || []) {
+        void ssPublisher.addViewer(vid);
+      }
+      if (syncedVideo) {
+        syncedVideo.dataset.localPreview = '1';
+        syncedVideo.muted = true;
+        syncedVideo.srcObject = captured;
+        syncedVideo.play().catch(() => {});
+      }
+      ssState = data.state;
+      onScreenShareState?.(true, data.state);
+      setScreenShareMsg('正在共享屏幕！');
+      const settingsDialog = el('settings-dialog');
+      if (settingsDialog?.open) settingsDialog.close();
+    } catch (err) {
+      if (stream) {
+        for (const t of stream.getTracks()) try { t.stop(); } catch {}
+      }
+      const msg = window.formatCaptureError ? window.formatCaptureError(err) : (err.message || '无法开启共享');
+      if (/NotAllowedError/i.test(err?.name || '') && ssUnlocked) {
+        setScreenShareMsg('权限密码已验证，请再次点击「开始共享屏幕」以打开系统选择窗。', true);
+      } else {
+        setScreenShareMsg(msg, true);
+      }
+    } finally {
+      ssBusy = false;
+      renderScreenShareUI();
+    }
+  });
+  ssStopBtn?.addEventListener('click', () => {
+    stopScreenShareClient(true);
+    onScreenShareState?.(false, null);
+    ssState = { ...ssState, active: false };
+    setScreenShareMsg('已停止共享屏幕');
+    renderScreenShareUI();
+  });
+  document.addEventListener('cinema-settings-open', () => {
+    void syncScreenShareStatus();
+    renderScreenShareUI();
+  });
   function applyRoomChannel(channel, customStream = null) {
     if (!['zh','en','huya','bili1883358196','custom'].includes(channel)) return;
     const nextSig = channel === 'custom' && customStream ? JSON.stringify(customStream) : '';
@@ -547,9 +857,11 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         return;
       }
       selfId = m.selfId;
+      ssIceServers = m.iceServers || [];
       window.dispatchEvent(new CustomEvent('cinema-chat-history',{detail:m.chat || []}));
       applyRoomChannel(m.channel, m.customStream || null);
       renderAnnouncement(m.announcement || null);
+      applyScreenShareState(m.screenShare || { active: false });
       retry = 0;
       for (const p of m.peers) {
         peers.set(p.id, p);
@@ -610,6 +922,38 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     }
     if (m.type === 'announcement') { renderAnnouncement(m.announcement || null); return; }
     if (m.type === 'channel') { applyRoomChannel(m.channel, m.customStream || null); return; }
+    if (m.type === 'screen-share-config') { updateScreenShareConfig(m.config); return; }
+    if (m.type === 'screen-share-state') { applyScreenShareState(m); return; }
+    if (m.type === 'screen-share-stopped') {
+      if (ssPublisher && (!m.sessionId || m.sessionId === ssPublisherSessionId)) {
+        stopScreenShareClient(false);
+        onScreenShareState?.(false, null);
+        ssState = { ...ssState, active: false };
+        const reasons = {
+          stopped_by_host: '房主已强制停止本次屏幕共享',
+          taken_over_by_host: '房主已接管大银幕共享',
+          disabled_by_host: '房主关闭了客户端屏幕共享权限',
+        };
+        const msg = reasons[m.reason] || '屏幕共享已结束';
+        setScreenShareMsg(msg, Boolean(reasons[m.reason]));
+        notify(msg);
+        renderScreenShareUI();
+      }
+      return;
+    }
+    if (m.type === 'screen-share-viewer-join') {
+      if (ssPublisher && m.sessionId === ssPublisherSessionId) void ssPublisher.addViewer(m.viewerId);
+      return;
+    }
+    if (m.type === 'screen-share-viewer-leave') {
+      if (ssPublisher && m.sessionId === ssPublisherSessionId) ssPublisher.removeViewer(m.viewerId);
+      return;
+    }
+    if (m.type === 'screen-signal') {
+      if (ssPublisher && m.sessionId === ssPublisherSessionId) void ssPublisher.handleSignal(m);
+      else if (ssReceiver && m.sessionId === ssReceiverSessionId) void ssReceiver.handleSignal(m);
+      return;
+    }
     if (m.type === 'mark') {
       onMark?.(m.mark, true);
       voice.playMark(m.mark.origin, listener, m.mark.playerId);
@@ -675,6 +1019,8 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     const info = await r.json();
     if (!info.roomId) throw Error('无法读取房间号');
     roomInfo = info;
+    applyLoginOptions(info);
+    if (info.screenShare) updateScreenShareConfig(info.screenShare);
     if (!selfId) applyRoomChannel(info.channel, info.customStream || null);
     if (!dialog.open) {
       applyRememberedPasswordMask(info.rememberedName);
@@ -757,7 +1103,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       const viewerId = getViewerId();
       const autoLogin = el('room-remember').checked;
       const rememberPayload = autoLogin || Boolean(info.rememberedName);
-      const hideIP=hideInput.checked;
+      const hideIP = roomInfo?.hideIpOption ? false : hideInput.checked;
       if (hideIP && !voice.supportsIPPrivacy) throw Error('请刷新页面以加载 IP 隐私保护。');
       const password = passwordInput.dataset.rememberedMask === '1' ? '' : passwordInput.value;
       const teamName=(teamInput.value === customOption ? customInput.value : teamInput.value).normalize('NFKC').trim();
@@ -829,9 +1175,6 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       hudRoom.setAttribute('aria-expanded','false');
     }
   });
-  el('room-oauth-nbt')?.addEventListener('click', () => {
-    status('宁理电竞社账号接口联动开发中，敬请期待（可先点击下方官网了解社团）。');
-  });
   el('room-close').onclick = () => dialog.close();
   el('leave-room').onclick = async () => {
     intent=false; connectionEpoch++;
@@ -880,9 +1223,17 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     }
   };
   relayInput.onchange = () => { manualRelay=relayInput.checked; voice.setForceRelay(manualRelay); };
-  let lastTeam, lastColor, lastSpatial, lastDeafened, lastMicDeviceId, lastSpeakerDeviceId;
+  let lastTeam, lastColor, lastSpatial, lastDeafened, lastMicDeviceId, lastSpeakerDeviceId, lastScreenBw, lastScreenBr;
   window.cinemaVoiceLevel = () => voice.localLevel();
   settings?.subscribe(s=>{
+    if (ssPublisher && (s.screenBandwidthMbps !== lastScreenBw || s.screenBitrateMbps !== lastScreenBr)) {
+      ssPublisher.updateLimits({
+        maxBandwidthMbps: Math.min(ssConfig.maxBandwidthMbps, s.screenBandwidthMbps || 15),
+        maxBitrateMbps: Math.min(ssConfig.maxBitrateMbps, s.screenBitrateMbps || 2.5),
+      });
+    }
+    lastScreenBw = s.screenBandwidthMbps;
+    lastScreenBr = s.screenBitrateMbps;
     voice.updatePeerVolumes();
     if (s.spatialAudio !== lastSpatial) {
       lastSpatial = s.spatialAudio;
@@ -970,6 +1321,8 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseTalk();});
   window.addEventListener('pagehide',()=>{
     leavingPage = true;
+    stopScreenShareClient(true);
+    stopScreenShareReceiver();
     micDecision?.(false);
     intent=false; connectionEpoch++; clearTimeout(timer); socket?.close(); voice.close();
   });
@@ -980,7 +1333,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     try {joinedHere=sessionStorage.getItem('cinema-joined-'+info.roomId);} catch {}
     const promptLogin = hasPromptLogin(info.roomId);
     const autoRoom = promptLogin ? null : readAutoRoom(info.roomId);
-    requirePrivacy = joinedHere === 'private' || Boolean(autoRoom?.hideIP) || hideInput.checked;
+    requirePrivacy = !info.hideIpOption && (joinedHere === 'private' || Boolean(autoRoom?.hideIP) || hideInput.checked);
     if (!promptLogin && info.authenticated && (joinedHere || autoRoom)) {
       let saved;
       try { saved = sessionStorage.getItem('cinema-admission-mic-'+info.roomId) || savedMicChoice(info.roomId); } catch {}

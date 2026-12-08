@@ -157,7 +157,7 @@
         return null;
       }
     }
-    let playingVideo, checkedSource, videoWidth, videoHeight, nextCheck = 0;
+    let playingVideo, mappedVideo, checkedSource, videoWidth, videoHeight, nextCheck = 0;
     function showPicture(video) {
       const src = video && (video.srcObject || video.currentSrc);
       if (video === playingVideo && src === checkedSource &&
@@ -177,13 +177,20 @@
           if (!texture) {
             texture = new THREE.VideoTexture(video);
             texture.colorSpace = THREE.SRGBColorSpace;
+            texture.minFilter = THREE.LinearFilter;
+            texture.magFilter = THREE.LinearFilter;
+            texture.anisotropy = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() || 1);
             textures.set(video,texture);
           }
         } catch { /* The DOM projection below also supports third-party iframes. */ }
       }
       if (videoMaterial.map !== (texture || null)) {
-        videoMaterial.map?.dispose();
+        if (videoMaterial.map) {
+          videoMaterial.map.dispose();
+          if (mappedVideo && textures.get(mappedVideo) === videoMaterial.map) textures.delete(mappedVideo);
+        }
         videoMaterial.map = texture || null;
+        mappedVideo = texture ? video : null;
         videoMaterial.needsUpdate = true;
       }
       picture.visible = screen.material.visible = Boolean(texture);

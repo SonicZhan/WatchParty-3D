@@ -7,7 +7,7 @@ import path from 'node:path';
 import { validateCustomStream } from './room-admin.mjs';
 
 const derive = promisify(scrypt);
-const channels = new Set(['zh', 'en', 'huya', 'bili1883358196', 'custom']);
+const channels = new Set(['zh', 'zh-official', 'en', 'huya', 'bili1883358196', 'custom']);
 
 function cleanText(value, max) {
   if (typeof value !== 'string') return '';

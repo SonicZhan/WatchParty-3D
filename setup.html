@@ -4,27 +4,52 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="darkreader-lock" />
-  <title>WatchParty-3D · 首次开房向导</title>
+  <title>WatchParty-3D · 服务端后台管理</title>
   <style>
-    :root { color-scheme: dark; }
+    :root {
+      color-scheme: dark;
+      --bg: #0d1117;
+      --panel: #161b22;
+      --panel-2: #010409;
+      --border: #30363d;
+      --text: #f0f6fc;
+      --muted: #8b949e;
+      --blue: #388bfd;
+      --blue-soft: rgba(56, 139, 253, 0.14);
+      --green: #238636;
+      --green-hover: #2ea043;
+      --danger: #f85149;
+      --danger-bg: rgba(248, 81, 73, 0.12);
+      --amber: #d29922;
+    }
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     body {
       margin: 0;
       min-height: 100dvh;
       display: grid;
       place-items: center;
-      padding: 24px 16px;
+      padding: 24px 16px 48px;
       background: radial-gradient(circle at 50% 0%, #161b22 0%, #0d1117 65%, #090c10 100%);
-      color: #f0f6fc;
-      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+      color: var(--text);
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    }
+    body.console-mode {
+      place-items: start center;
+      padding-top: 28px;
     }
     .card {
       width: min(500px, 100%);
       padding: 28px 26px 24px;
-      border: 1px solid #30363d;
+      border: 1px solid var(--border);
       border-radius: 12px;
-      background: #0d1117;
+      background: var(--bg);
       box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65);
+    }
+    .console-shell {
+      width: min(980px, 100%);
+      display: grid;
+      gap: 16px;
     }
     .header { text-align: center; margin-bottom: 20px; }
     .brand {
@@ -33,60 +58,113 @@
       width: 48px;
       height: 48px;
       border-radius: 50%;
-      background: #161b22;
-      border: 1px solid #30363d;
+      background: var(--panel);
+      border: 1px solid var(--border);
       margin-bottom: 10px;
     }
     h1 { margin: 0 0 4px; font-size: 21px; font-weight: 600; }
-    .sub { margin: 0; color: #8b949e; font-size: 13px; }
+    h2 { margin: 0; font-size: 16px; font-weight: 600; }
+    h3 { margin: 0; font-size: 14.5px; font-weight: 600; }
+    .sub { margin: 0; color: var(--muted); font-size: 13px; }
     form { display: grid; gap: 14px; }
-    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    @media (max-width: 520px) { .row-2 { grid-template-columns: 1fr; } }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+    .row-3 { display: grid; grid-template-columns: 1.1fr 0.8fr 1.6fr; gap: 10px; align-items: start; }
+    @media (max-width: 720px) {
+      .row-2, .row-3 { grid-template-columns: 1fr; }
+    }
     .field { display: grid; gap: 6px; }
     label { font-size: 13px; font-weight: 500; color: #e6edf3; }
     .input-group { display: flex; gap: 6px; }
-    input, select {
+    input, select, textarea {
       width: 100%;
       min-width: 0;
       padding: 8px 11px;
-      border: 1px solid #30363d;
+      border: 1px solid var(--border);
       border-radius: 6px;
-      background: #010409;
-      color: #f0f6fc;
+      background: var(--panel-2);
+      color: var(--text);
       font: inherit;
       outline: none;
     }
-    input:focus, select:focus {
-      border-color: #388bfd;
+    textarea { resize: vertical; min-height: 70px; }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--blue);
       box-shadow: 0 0 0 3px rgba(56, 139, 253, 0.25);
+    }
+    button {
+      font: inherit;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+    }
+    button:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      button { transition: none; }
     }
     .btn-mini {
       flex: 0 0 auto;
-      padding: 0 10px;
-      border: 1px solid #30363d;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
       border-radius: 6px;
       background: #21262d;
       color: #c9d1d9;
       font-size: 12.5px;
-      cursor: pointer;
       white-space: nowrap;
     }
-    .btn-mini:hover { background: #30363d; color: #fff; }
+    .btn-mini:hover:not(:disabled) { background: #30363d; color: #fff; }
+    .btn-mini.primary {
+      background: var(--green);
+      border-color: rgba(240, 246, 252, 0.14);
+      color: #fff;
+      font-weight: 600;
+    }
+    .btn-mini.primary:hover:not(:disabled) { background: var(--green-hover); }
+    .btn-mini.danger { color: var(--danger); }
+    .btn-mini.danger:hover:not(:disabled) {
+      background: #da3633;
+      border-color: var(--danger);
+      color: #fff;
+    }
+    .btn-mini:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-primary {
+      width: 100%;
+      min-height: 40px;
+      padding: 9px 16px;
+      border: 1px solid rgba(240, 246, 252, 0.1);
+      border-radius: 6px;
+      background: var(--green);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--green-hover); }
+    .btn-primary:disabled { opacity: 0.6; cursor: wait; }
+    .btn-secondary {
+      min-height: 36px;
+      padding: 7px 14px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #21262d;
+      color: #e6edf3;
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+    .btn-secondary:hover:not(:disabled) { background: #30363d; border-color: #8b949e; }
+    .btn-secondary.danger { color: var(--danger); }
+    .btn-secondary.danger:hover:not(:disabled) { background: #da3633; border-color: var(--danger); color: #fff; }
+
     .custom-box {
       display: grid;
       gap: 10px;
       padding: 12px;
-      border: 1px dashed #30363d;
+      border: 1px dashed var(--border);
       border-radius: 8px;
-      background: #161b22;
+      background: var(--panel);
     }
-    .custom-box[hidden], [hidden] { display: none !important; }
-    .hint {
-      margin: 0;
-      color: #8b949e;
-      font-size: 12px;
-      line-height: 1.45;
-    }
+    .hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
     .tip-box {
       padding: 10px 12px;
       border: 1px solid rgba(56, 139, 253, 0.35);
@@ -99,30 +177,16 @@
     .tip-box code {
       padding: 1px 5px;
       border-radius: 4px;
-      background: #161b22;
+      background: var(--panel);
       color: #79c0ff;
       font-family: Consolas, monospace;
       font-size: 12px;
     }
-    .btn-primary {
-      width: 100%;
-      min-height: 40px;
-      padding: 9px 16px;
-      border: 1px solid rgba(240, 246, 252, 0.1);
-      border-radius: 6px;
-      background: #238636;
-      color: #fff;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .btn-primary:hover { background: #2ea043; }
-    .btn-primary:disabled { opacity: 0.6; cursor: wait; }
     .error {
       padding: 8px 10px;
       border: 1px solid rgba(248, 81, 73, 0.45);
       border-radius: 6px;
-      background: rgba(248, 81, 73, 0.12);
+      background: var(--danger-bg);
       color: #ffa198;
       font-size: 13px;
     }
@@ -131,38 +195,298 @@
       display: grid;
       gap: 8px;
       padding: 14px;
-      border: 1px solid #30363d;
+      border: 1px solid var(--border);
       border-radius: 8px;
-      background: #161b22;
+      background: var(--panel);
       font-size: 13px;
     }
     .summary-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-    .summary-row strong { color: #8b949e; font-weight: 500; }
+    .summary-row strong { color: var(--muted); font-weight: 500; }
     .summary-row code {
-      color: #f0f6fc;
-      background: #0d1117;
+      color: var(--text);
+      background: var(--bg);
       padding: 2px 7px;
       border-radius: 4px;
-      border: 1px solid #30363d;
+      border: 1px solid var(--border);
       word-break: break-all;
     }
     .done-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .btn-secondary {
-      min-height: 40px;
+
+    /* Console Dashboard */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 20px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--panel);
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .topbar-brand {
+      display: inline-grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .topbar-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: #c9d1d9;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .pill.live {
+      border-color: rgba(63, 185, 80, 0.4);
+      background: rgba(35, 134, 54, 0.16);
+      color: #7ee787;
+    }
+    .pill.blue {
+      border-color: rgba(56, 139, 253, 0.45);
+      background: var(--blue-soft);
+      color: #79c0ff;
+    }
+    .dot-live {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #3fb950;
+      box-shadow: 0 0 8px #3fb950;
+    }
+    .topbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 6px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--panel);
+    }
+    .tab-btn {
+      flex: 1 1 140px;
       padding: 8px 14px;
-      border: 1px solid #30363d;
-      border-radius: 6px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+    .tab-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+    .tab-btn[aria-selected="true"] {
       background: #21262d;
+      border-color: var(--border);
+      color: var(--text);
+      box-shadow: inset 0 2px 0 var(--blue);
+    }
+    .panel {
+      display: grid;
+      gap: 16px;
+    }
+    .box {
+      padding: 18px 20px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--panel);
+      display: grid;
+      gap: 14px;
+    }
+    .box-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .active-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border: 1px solid rgba(56, 139, 253, 0.45);
+      border-radius: 9px;
+      background: linear-gradient(135deg, rgba(56, 139, 253, 0.16), rgba(31, 111, 235, 0.06));
+    }
+    .channel-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px;
+    }
+    .ch-card {
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--text);
+      text-align: left;
+      display: grid;
+      gap: 3px;
+    }
+    .ch-card:hover { border-color: #8b949e; background: #131820; }
+    .ch-card[data-active="true"] {
+      border-color: var(--blue);
+      background: rgba(56, 139, 253, 0.12);
+      box-shadow: 0 0 0 1px rgba(56, 139, 253, 0.35);
+    }
+    .ch-card strong { font-size: 14px; }
+    .ch-card span { color: var(--muted); font-size: 12px; }
+
+    .preset-form {
+      padding: 14px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--bg);
+      display: grid;
+      gap: 12px;
+    }
+    .preset-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .list { display: grid; gap: 8px; }
+    .list-item {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 13px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+    }
+    .list-item[data-active="true"] {
+      border-color: rgba(63, 185, 80, 0.55);
+      background: rgba(35, 134, 54, 0.08);
+    }
+    .item-main { min-width: 0; flex: 1 1 260px; display: grid; gap: 3px; }
+    .item-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 600; }
+    .item-url {
+      color: var(--muted);
+      font-size: 12px;
+      font-family: Consolas, monospace;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+    .item-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+    .badge {
+      padding: 1px 7px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: #c9d1d9;
+    }
+    .badge.active {
+      border-color: rgba(63, 185, 80, 0.5);
+      background: rgba(35, 134, 54, 0.22);
+      color: #7ee787;
+    }
+    .badge.muted {
+      border-color: rgba(248, 81, 73, 0.45);
+      background: var(--danger-bg);
+      color: #ffa198;
+    }
+    .badge.warn {
+      border-color: rgba(210, 153, 34, 0.55);
+      background: rgba(210, 153, 34, 0.16);
+      color: #f2cc60;
+    }
+    .warn-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border: 1px solid rgba(210, 153, 34, 0.55);
+      border-radius: 9px;
+      background: linear-gradient(135deg, rgba(210, 153, 34, 0.18), rgba(187, 128, 9, 0.08));
+      color: #f8e3a1;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .warn-banner strong { color: #ffe58f; }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      cursor: pointer;
       color: #e6edf3;
       font-size: 13.5px;
-      font-weight: 500;
+    }
+    .check-row input[type="checkbox"] {
+      width: 17px;
+      height: 17px;
+      flex: 0 0 auto;
+      accent-color: var(--blue);
       cursor: pointer;
     }
-    .btn-secondary:hover { background: #30363d; }
+    details.adv {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      padding: 10px 14px;
+    }
+    details.adv summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: #c9d1d9;
+      list-style: none;
+    }
+    details.adv[open] summary { margin-bottom: 12px; }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+    }
+    .kv-card {
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      display: grid;
+      gap: 4px;
+    }
+    .kv-card span { color: var(--muted); font-size: 12px; }
+    .kv-card code { color: #79c0ff; font-family: Consolas, monospace; font-size: 12.5px; word-break: break-all; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 40;
+      max-width: min(360px, calc(100vw - 32px));
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #161b22;
+      color: var(--text);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+      font-size: 13px;
+    }
+    .toast[data-kind="ok"] { border-color: rgba(63, 185, 80, 0.55); }
+    .toast[data-kind="error"] { border-color: rgba(248, 81, 73, 0.55); color: #ffa198; }
   </style>
 </head>
 <body>
-  <main class="card">
+  <!-- 1. Initial Setup Wizard (before room.json exists) -->
+  <main id="setup-wizard-view" class="card" hidden>
     <div class="header">
       <div class="brand" aria-hidden="true">
         <svg viewBox="0 0 36 36" width="28" height="28" fill="none">
@@ -199,9 +523,9 @@
       </div>
 
       <div class="field">
-        <label for="admin-password">管理员密码（至少 6 位，用于切台 / 禁麦 / 公告 / 踢人）</label>
+        <label for="admin-password">管理员密码（至少 6 位，用于切台 / 后台管理 / 禁麦 / 踢人）</label>
         <div class="input-group">
-          <input id="admin-password" type="text" required minlength="6" maxlength="128" placeholder="设置后可在「设置 → 房间管理」解锁控制" autocomplete="off" />
+          <input id="admin-password" type="text" required minlength="6" maxlength="128" placeholder="设置后可在影厅与 /setup 后台解锁控制" autocomplete="off" />
           <button type="button" class="btn-mini" id="gen-admin">随机生成</button>
         </div>
       </div>
@@ -215,7 +539,8 @@
           <label for="channel">默认直播频道</label>
           <select id="channel">
             <option value="huya">虎牙 DANK1NG</option>
-            <option value="zh">B站赛事主台</option>
+            <option value="zh">B站官流（玩机器解说）</option>
+            <option value="zh-official">B站官流（原声）</option>
             <option value="bili1883358196">B站 CS-advent</option>
             <option value="en">PGL 英语</option>
             <option value="custom">自定义直播源…</option>
@@ -228,14 +553,15 @@
           <label for="custom-type">自定义格式</label>
           <select id="custom-type">
             <option value="bili">B站直播间号</option>
+            <option value="huya">虎牙直播间号</option>
             <option value="hls">HLS (.m3u8)</option>
             <option value="flv">FLV (.flv)</option>
             <option value="iframe">HTTPS 网页嵌入 (iframe)</option>
           </select>
         </div>
         <div class="field">
-          <label for="custom-url">直播地址或 B 站房号</label>
-          <input id="custom-url" maxlength="2048" placeholder="输入 B 站房号或 https:// 流地址" />
+          <label for="custom-url">直播地址 / 虎牙或 B 站房号</label>
+          <input id="custom-url" maxlength="2048" placeholder="输入 B 站/虎牙房号，或 https:// 流地址" />
         </div>
         <div class="field">
           <label for="custom-label">频道名称（可选）</label>
@@ -246,7 +572,13 @@
       <div class="field">
         <label for="public-url">公网 HTTPS 地址（可选，本地/内网开房留空即可）</label>
         <input id="public-url" type="url" placeholder="例如 https://watch.example.com" />
-        <p class="hint">浏览器要求 HTTPS 或 localhost 才允许开启麦克风。若想无域名让异地朋友开麦，可在终端运行：<code>cloudflared tunnel --url http://127.0.0.1:<span id="port-hint">41732</span></code></p>
+        <p class="hint">本页初始化完成后，随时访问 <code>http://127.0.0.1:<span id="port-hint">41732</span>/setup</code> 即可打开服务端管理后台。</p>
+      </div>
+
+      <div id="setup-bili-tip" class="warn-banner" hidden>
+        <div>
+          <strong>提示 · B站高清播放需要服务端登录态：</strong>B站对未登录观众默认限制低清画质。初始化进入管理后台后，可在「直播源与频道」填入您的 B 站 <code>SESSDATA</code>，即可为同房观众统一分发 1080P / 原画高清流（仅保存在本机服务端）。
+        </div>
       </div>
 
       <div id="error-box" class="error" role="alert" hidden></div>
@@ -255,7 +587,7 @@
 
     <section id="done-panel" class="done-panel" hidden>
       <div class="tip-box">
-        影厅已完成初始化并正在启动！请将下方的<strong>网址与房间密码</strong>发给朋友（管理员密码自己保留即可）。
+        影厅已完成初始化并正在启动！你可以进入影厅，或留在此页面自动进入服务端管理后台。
       </div>
       <div class="summary">
         <div class="summary-row"><strong>影厅地址</strong><code id="done-url"></code></div>
@@ -267,11 +599,433 @@
         <button type="button" id="copy-invite" class="btn-secondary">复制邀请信息</button>
         <button type="button" id="enter-room" class="btn-primary">正在启动服务…</button>
       </div>
+      <button type="button" id="open-host-console" class="btn-secondary" hidden>打开服务端管理后台 (/setup)</button>
     </section>
   </main>
 
+  <!-- 2. Remote Admin Unlock View -->
+  <main id="host-unlock-view" class="card" hidden>
+    <div class="header">
+      <div class="brand" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#f0f6fc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="10" width="16" height="10" rx="2"/>
+          <path d="M8 10V7a4 4 0 0 1 8 0v3"/>
+        </svg>
+      </div>
+      <h1>服务端管理后台验证</h1>
+      <p class="sub">当前非本机直连访问，请输入管理员密码以管理房间 <span id="unlock-room-id"></span></p>
+    </div>
+    <form id="unlock-form">
+      <div class="field">
+        <label for="unlock-password">管理员密码</label>
+        <input id="unlock-password" type="password" required autocomplete="current-password" placeholder="输入设置时配置的管理员密码" />
+      </div>
+      <div id="unlock-error" class="error" role="alert" hidden></div>
+      <button id="unlock-submit" type="submit" class="btn-primary">解锁管理后台</button>
+      <button id="unlock-go-room" type="button" class="btn-secondary">返回影厅页面</button>
+    </form>
+  </main>
+
+  <!-- 3. Persistent Host Management Console -->
+  <main id="host-console-view" class="console-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="topbar-brand" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="24" height="24" fill="none">
+            <rect x="6" y="8" width="24" height="15" rx="3" stroke="#f0f6fc" stroke-width="2" />
+            <path d="M15.5 12.8L21.5 15.5L15.5 18.2V12.8Z" fill="#f0f6fc" />
+            <path d="M12 27H24" stroke="#8b949e" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div>
+          <h1>WatchParty-3D 服务端管理后台</h1>
+          <div class="topbar-meta">
+            <span class="pill live"><span class="dot-live"></span><span id="hdr-online">运行中 · 0 / 12 人</span></span>
+            <span class="pill">房间号 <strong id="hdr-room-id"></strong></span>
+            <span class="pill blue" id="hdr-channel">当前直播：--</span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-enter-cinema" type="button" class="btn-mini primary">进入影厅</button>
+        <button id="btn-copy-invite" type="button" class="btn-mini">复制邀请网址</button>
+        <button id="btn-refresh" type="button" class="btn-mini">刷新状态</button>
+        <button id="btn-remote-lock" type="button" class="btn-mini danger" hidden>退出管理</button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="后台管理模块">
+      <button type="button" class="tab-btn" role="tab" id="tab-streams" aria-controls="panel-streams" aria-selected="true">直播源与频道</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-room" aria-controls="panel-room" aria-selected="false">房间与门票</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-members" aria-controls="panel-members" aria-selected="false">在线观众与秩序</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-security" aria-controls="panel-security" aria-selected="false">安全与网络</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-screen" aria-controls="panel-screen" aria-selected="false">屏幕共享</button>
+    </nav>
+
+    <!-- Tab 1: Streams & Channels -->
+    <section id="panel-streams" class="panel" role="tabpanel" aria-labelledby="tab-streams">
+      <div class="box">
+        <div class="active-banner">
+          <div>
+            <div style="font-weight:600;font-size:14.5px;" id="active-stream-title">当前播放：--</div>
+            <div class="hint" id="active-stream-detail">--</div>
+          </div>
+          <span class="badge active">实时同步全房</span>
+        </div>
+
+        <div id="bili-hd-warning" class="warn-banner" hidden>
+          <div>
+            <strong>未配置 B 站高清鉴权：</strong>当前选用了 B 站直播流，若不配置服务端 B 站登录态，未登录 B 站的观众进入影厅后默认只能看到低清/标清画面；配置后将由服务端直接分发原画/1080P 高清流（Cookie 永不泄露给浏览器）。
+          </div>
+          <button id="btn-jump-bili-auth" type="button" class="btn-mini primary">去配置 SESSDATA</button>
+        </div>
+
+        <div class="box-head">
+          <h2>内置官方频道（点击立即切换）</h2>
+        </div>
+        <div class="channel-grid" id="builtin-channels">
+          <button type="button" class="ch-card" data-channel="huya"><strong>虎牙 DANK1NG</strong><span>官方直连 + 弹幕</span></button>
+          <button type="button" class="ch-card" data-channel="zh"><strong>B站官流 · 玩机器解说</strong><span>官流静音 + 玩机器解说</span></button>
+          <button type="button" class="ch-card" data-channel="zh-official"><strong>B站官流 · 原声</strong><span>官方 21622811 · 原声不静音</span></button>
+          <button type="button" class="ch-card" data-channel="bili1883358196"><strong>B站 CS-advent</strong><span>高清路线 + 弹幕</span></button>
+          <button type="button" class="ch-card" data-channel="en"><strong>PGL 英语</strong><span>英文主舞台信号</span></button>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="box-head">
+          <div>
+            <h2>自定义直播流预设库</h2>
+            <p class="hint">添加常用直播地址并永久保存，点击「切换播放」即可无缝推送到影厅大银幕。</p>
+          </div>
+        </div>
+
+        <form id="stream-form" class="preset-form">
+          <input id="stream-edit-id" type="hidden" value="" />
+          <div class="row-3">
+            <div class="field">
+              <label for="stream-label">频道显示名称</label>
+              <input id="stream-label" maxlength="40" required placeholder="例如：Major 中文二台" />
+            </div>
+            <div class="field">
+              <label for="stream-type">流格式</label>
+              <select id="stream-type">
+                <option value="bili">B站直播间号</option>
+                <option value="huya">虎牙直播间号</option>
+                <option value="hls">HLS (.m3u8)</option>
+                <option value="flv">FLV (.flv)</option>
+                <option value="iframe">HTTPS 网页嵌入 (iframe)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="stream-url">直播地址 / 虎牙或 B 站房号（粘贴链接自动识别）</label>
+              <input id="stream-url" maxlength="2048" required placeholder="B站/虎牙房号 或 https://...m3u8 / .flv" />
+            </div>
+          </div>
+          <div class="preset-actions">
+            <button id="stream-save-play" type="submit" class="btn-mini primary">保存并立即切换播放</button>
+            <button id="stream-save-only" type="button" class="btn-mini">仅保存到列表</button>
+            <button id="stream-cancel-edit" type="button" class="btn-mini" hidden>取消编辑</button>
+          </div>
+        </form>
+
+        <div id="streams-list" class="list"></div>
+
+        <details class="adv">
+          <summary>高级：虎牙 DANK1NG 手动备用 FLV 源（huya-live-url）</summary>
+          <div class="field">
+            <label for="huya-manual-url">手动签名 FLV 地址（留空点击保存可清除）</label>
+            <div class="input-group">
+              <input id="huya-manual-url" maxlength="4096" placeholder="https://.../src.flv?...（无需带 #）" />
+              <button id="huya-manual-save" type="button" class="btn-mini primary">保存</button>
+              <button id="huya-manual-clear" type="button" class="btn-mini">清除</button>
+            </div>
+            <p class="hint">仅当内置虎牙默认路线不可用时作为最高优先级覆盖源写入服务器。</p>
+          </div>
+        </details>
+      </div>
+
+      <div id="bili-auth-box" class="box">
+        <div class="box-head">
+          <div>
+            <h2>B 站高清直播鉴权（复用登录态分发原画）</h2>
+            <p class="hint">仅在需要播放 B 站直播且希望其他观众无需登录也能看 1080P / 原画时配置；<code>SESSDATA</code> 仅加密存放在本机服务端 <code>data/bili-auth/</code>，绝不下发给任何观众客户端。</p>
+          </div>
+          <span id="bili-auth-badge" class="badge warn">未配置</span>
+        </div>
+        <form id="bili-auth-form" class="field">
+          <label for="bili-sessdata-input">B 站 Cookie <code>SESSDATA</code>（支持直接粘贴整段 Cookie，自动提取）</label>
+          <div class="input-group">
+            <input id="bili-sessdata-input" type="password" maxlength="4096" autocomplete="off" placeholder="粘贴您的 B 站 SESSDATA（保存前会自动联网验证有效性与昵称）" />
+            <button id="bili-auth-save" type="submit" class="btn-mini primary">验证并保存</button>
+            <button id="bili-auth-clear" type="button" class="btn-mini danger">清除登录态</button>
+          </div>
+          <p class="hint">获取步骤：浏览器登录 <code>live.bilibili.com</code> → 按 <code>F12</code> 打开开发者工具 → <code>Application / 应用</code> → <code>Cookies</code> → 复制 <code>SESSDATA</code> 的值。</p>
+        </form>
+      </div>
+    </section>
+
+    <!-- Tab 2: Room & Ticket -->
+    <section id="panel-room" class="panel" role="tabpanel" aria-labelledby="tab-room" hidden>
+      <div class="box">
+        <h2>电子门票与场次设置</h2>
+        <form id="show-form">
+          <div class="row-2">
+            <div class="field">
+              <label for="cfg-show-name">场次主题（印在新入场门票上）</label>
+              <input id="cfg-show-name" maxlength="80" required />
+            </div>
+            <div class="field">
+              <label for="cfg-show-number">场次编号</label>
+              <input id="cfg-show-number" maxlength="24" required />
+            </div>
+          </div>
+          <div>
+            <button type="submit" class="btn-mini primary">保存场次信息</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="box">
+        <h2>房间人数上限与全房公告</h2>
+        <div class="row-2">
+          <form id="capacity-form" class="field">
+            <label for="cfg-capacity">人数上限（1–50 人，持久化保存）</label>
+            <div class="input-group">
+              <input id="cfg-capacity" type="number" min="1" max="50" required />
+              <button type="submit" class="btn-mini primary">保存上限</button>
+            </div>
+          </form>
+          <form id="announce-form" class="field">
+            <label for="cfg-announcement">全房顶部横幅公告（最多 120 字）</label>
+            <div class="input-group">
+              <input id="cfg-announcement" maxlength="120" placeholder="输入通知内容，全房观众顶部立即显示" />
+              <button type="submit" class="btn-mini primary">发布</button>
+              <button id="btn-clear-announce" type="button" class="btn-mini">清空</button>
+            </div>
+            <p class="hint" id="cfg-announce-current">当前无全房公告</p>
+          </form>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="box-head">
+          <h2>访问入口与邀请链接</h2>
+          <button id="btn-copy-invite-2" type="button" class="btn-mini">复制邀请文本</button>
+        </div>
+        <div class="kv-grid" id="invite-cards"></div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Members & Moderation -->
+    <section id="panel-members" class="panel" role="tabpanel" aria-labelledby="tab-members" hidden>
+      <div class="box">
+        <div class="box-head">
+          <div>
+            <h2>在线观众列表</h2>
+            <p class="hint">实时查看房内观众席位、战队与开麦状态（本标签页每 5 秒自动刷新）。</p>
+          </div>
+          <div class="toolbar">
+            <button id="btn-mute-all" type="button" class="btn-mini">全员禁麦</button>
+            <button id="btn-unmute-all" type="button" class="btn-mini">解除全员禁麦</button>
+            <button id="btn-clear-chat" type="button" class="btn-mini">清空聊天记录 (0)</button>
+            <button id="btn-kick-all" type="button" class="btn-mini danger">强制清场</button>
+          </div>
+        </div>
+        <div id="members-list" class="list"></div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Security & Network -->
+    <section id="panel-security" class="panel" role="tabpanel" aria-labelledby="tab-security" hidden>
+      <div class="box">
+        <h2>密码管理（即时生效无需重启）</h2>
+        <div class="row-2">
+          <form id="room-pass-form" class="field">
+            <label for="cfg-room-pass">修改房间入场密码（至少 8 位）</label>
+            <div class="input-group">
+              <input id="cfg-room-pass" type="text" minlength="8" maxlength="128" required placeholder="输入新入场密码" autocomplete="off" />
+              <button id="gen-cfg-room-pass" type="button" class="btn-mini">随机</button>
+              <button type="submit" class="btn-mini primary">保存</button>
+            </div>
+            <p class="hint">修改后此前记住的免密登录 Cookie 将自动失效。</p>
+          </form>
+          <form id="admin-pass-form" class="field">
+            <label for="cfg-admin-pass">修改管理员密码（至少 6 位）</label>
+            <div class="input-group">
+              <input id="cfg-admin-pass" type="text" minlength="6" maxlength="128" required placeholder="输入新管理员密码" autocomplete="off" />
+              <button id="gen-cfg-admin-pass" type="button" class="btn-mini">随机</button>
+              <button type="submit" class="btn-mini primary">保存</button>
+            </div>
+            <p class="hint">同时生效于影厅内「房间管理」与远程后台验证。</p>
+          </form>
+        </div>
+      </div>
+
+      <div class="box">
+        <h2>客户端登录窗口选项</h2>
+        <div class="field">
+          <label class="check-row">
+            <input id="cfg-hide-ip-option" type="checkbox" />
+            <span>在客户端登录弹窗中隐藏「向同房玩家隐藏我的 IP（语音经服务器中继）」选项</span>
+          </label>
+          <p class="hint">适合仅限熟人朋友局或纯直连 P2P 房间开启，勾选保存后入房弹窗将更加简洁，不再展示该中继选项。</p>
+        </div>
+        <div>
+          <button id="btn-save-login-options" type="button" class="btn-mini primary">保存登录窗口选项</button>
+        </div>
+      </div>
+
+      <div class="box">
+        <h2>公网地址与网络运行信息</h2>
+        <form id="public-url-form" class="field">
+          <label for="cfg-public-url">自定义公网 HTTPS 域名（如固定隧道或反代域名，留空保存可清除）</label>
+          <div class="input-group">
+            <input id="cfg-public-url" type="url" placeholder="https://watch.example.com" />
+            <button type="submit" class="btn-mini primary">保存公网地址</button>
+          </div>
+        </form>
+        <div class="kv-grid" id="runtime-cards"></div>
+      </div>
+    </section>
+
+    <!-- Tab 5: Screen Share -->
+    <section id="panel-screen" class="panel" role="tabpanel" aria-labelledby="tab-screen" hidden>
+      <div class="box">
+        <div class="active-banner">
+          <div>
+            <div style="font-weight:600;font-size:14.5px;" id="host-screen-status-title">当前未在共享屏幕</div>
+            <div class="hint" id="host-screen-status-detail">房主可在本页面一键向全房共享整个显示器、指定窗口或标签页，或开放客户端密码共享。</div>
+          </div>
+          <span class="badge" id="host-screen-badge">空闲</span>
+        </div>
+
+        <div id="screen-cf-warning" class="warn-banner" hidden>
+          <div>
+            <strong>检测到 Cloudflare 隧道 / 代理：</strong>Cloudflare 免费 CDN 与 Quick Tunnel 服务条款禁止长期大流量代理视频流且对并发/速率有限流。系统已默认采用 <strong>WebRTC P2P 直连</strong>（视频流量零经过 Cloudflare），请勿切为 HTTP 中继，除非改用局域网或自有公网 IP。
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="cfg-host-screen-preset">房主采集分辨率与帧率</label>
+            <select id="cfg-host-screen-preset">
+              <option value="1080p30">1080p 30fps（推荐 · 文字与视频均衡）</option>
+              <option value="1080p60">1080p 60fps（游戏高帧率）</option>
+              <option value="1440p30">2K 原画 30fps（高清晰桌面）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-host-screen-quality">房主编码清晰度策略</label>
+            <select id="cfg-host-screen-quality">
+              <option value="detail">清晰优先 · VP9/AV1（保分辨率 · 桌面/看片推荐）</option>
+              <option value="motion">流畅优先 · H.264 硬件加速（高速游戏画面）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="check-row">
+            <input id="cfg-host-screen-audio" type="checkbox" checked />
+            <span>房主共享时尝试附带系统 / 标签页声音（在浏览器选择窗底部勾选分享音频）</span>
+          </label>
+        </div>
+
+        <div class="toolbar">
+          <button id="btn-host-screen-start" type="button" class="btn-mini primary">房主开始共享本机屏幕</button>
+          <button id="btn-host-screen-stop" type="button" class="btn-mini danger" hidden>停止本机共享</button>
+          <button id="btn-host-screen-force-stop" type="button" class="btn-mini danger" hidden>强制中断当前共享</button>
+        </div>
+
+        <video id="host-screen-preview" autoplay muted playsinline hidden style="width:100%;max-height:240px;background:#000;border:1px solid var(--border);border-radius:8px;object-fit:contain;"></video>
+      </div>
+
+      <div class="box">
+        <div class="box-head">
+          <div>
+            <h2>客户端共享权限与带宽 / 码率上限</h2>
+            <p class="hint">可开放给客户端在影厅设置页「屏幕共享」凭独立密码发起共享，并限定总带宽与单路码率上限。</p>
+          </div>
+          <span id="cfg-screen-pass-badge" class="badge warn">未配置共享密码</span>
+        </div>
+
+        <form id="screen-share-config-form" style="display:grid;gap:14px;">
+          <label class="check-row">
+            <input id="cfg-screen-allow-client" type="checkbox" />
+            <span>允许客户端用户通过独立密码发起屏幕共享</span>
+          </label>
+
+          <div class="row-2">
+            <div class="field">
+              <label for="cfg-screen-password">客户端共享权限密码（至少 4 位，留空保存保留原密码）</label>
+              <div class="input-group">
+                <input id="cfg-screen-password" type="text" maxlength="128" placeholder="输入新的共享密码（与入房/管理密码独立）" autocomplete="off" />
+                <button id="gen-cfg-screen-password" type="button" class="btn-mini">随机</button>
+                <button id="clear-cfg-screen-password" type="button" class="btn-mini danger">清除</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfg-screen-transport">传输方式</label>
+              <select id="cfg-screen-transport">
+                <option value="p2p">WebRTC P2P 直连（推荐 · 零 Cloudflare 视频流量）</option>
+                <option value="relay">服务器 HTTP 中继（仅限局域网 / 自有高带宽服务器）</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <div class="box-head">
+                <label for="cfg-screen-bandwidth">总带宽上限（7.5 – 100 Mbps）</label>
+                <strong id="cfg-screen-bandwidth-val" style="color:#79c0ff;font-size:13px;">15.0 Mbps</strong>
+              </div>
+              <input id="cfg-screen-bandwidth" type="range" min="7.5" max="100" step="0.5" value="15" />
+              <p class="hint">多人观看时按人数均分总带宽（默认 15.0 Mbps）。</p>
+            </div>
+            <div class="field">
+              <div class="box-head">
+                <label for="cfg-screen-bitrate">单路码率上限（1.5 – 10 Mbps）</label>
+                <strong id="cfg-screen-bitrate-val" style="color:#79c0ff;font-size:13px;">2.5 Mbps</strong>
+              </div>
+              <input id="cfg-screen-bitrate" type="range" min="1.5" max="10" step="0.5" value="2.5" />
+              <p class="hint">限制每位观众单路最高码率（默认 2.5 Mbps）。</p>
+            </div>
+          </div>
+
+          <div>
+            <button id="btn-save-screen-share" type="submit" class="btn-mini primary">保存屏幕共享设置</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/screen-share.js"></script>
   <script>
     const $ = id => document.getElementById(id);
+    const CHANNEL_NAMES = {
+      huya: '虎牙 DANK1NG',
+      zh: 'B站官流 · 玩机器解说',
+      'zh-official': 'B站官流 · 原声',
+      bili1883358196: 'B站 CS-advent',
+      en: 'PGL 英语',
+      custom: '自定义直播源'
+    };
+    const TYPE_LABELS = { bili: 'B站', huya: '虎牙', hls: 'HLS', flv: 'FLV', iframe: '网页' };
+    let hostState = null;
+    let pollTimer = null;
+    let toastTimer = null;
+
+    function toast(text, kind = 'ok') {
+      const box = $('toast');
+      box.textContent = text;
+      box.dataset.kind = kind;
+      box.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { box.hidden = true; }, 3200);
+    }
     function randomDigits(len = 8) {
       let s = String(1 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9));
       while (s.length < len) s += String(crypto.getRandomValues(new Uint32Array(1))[0] % 10);
@@ -282,101 +1036,933 @@
       const buf = crypto.getRandomValues(new Uint32Array(len));
       return Array.from(buf, v => chars[v % chars.length]).join('');
     }
-    $('gen-id').onclick = () => { $('room-id').value = randomDigits(8); };
-    $('gen-pass').onclick = () => { $('room-password').value = randomPass(12); };
-    $('gen-admin').onclick = () => { $('admin-password').value = randomPass(12); };
-    $('channel').onchange = () => { $('custom-box').hidden = $('channel').value !== 'custom'; };
-
-    $('room-id').value = randomDigits(8);
-    $('room-password').value = randomPass(10);
-    $('admin-password').value = randomPass(12);
-
-    fetch('/api/setup/status', { cache: 'no-store' })
-      .then(r => r.ok ? r.json() : null)
-      .then(data => {
-        if (!data?.needsSetup) return;
-        if (data.suggestedRoomId) $('room-id').value = data.suggestedRoomId;
-        if (data.defaultCapacity) $('capacity').value = String(data.defaultCapacity);
-        if (data.port) $('port-hint').textContent = String(data.port);
-        if (data.publicUrl) $('public-url').value = data.publicUrl;
-      })
-      .catch(() => {});
-
-    let targetPath = '/';
-    $('setup-form').addEventListener('submit', async e => {
-      e.preventDefault();
-      const errBox = $('error-box');
-      errBox.hidden = true;
-      const submitBtn = $('submit-btn');
-      submitBtn.disabled = true;
-      const roomId = $('room-id').value.trim();
-      const roomPassword = $('room-password').value;
-      const adminPassword = $('admin-password').value;
-      const capacity = Number($('capacity').value);
-      const showName = $('show-name').value.trim();
-      const channel = $('channel').value;
-      const publicUrl = $('public-url').value.trim();
-      const payload = { roomId, roomPassword, adminPassword, capacity, showName, channel, publicUrl };
-      if (channel === 'custom') {
-        payload.customStream = {
-          type: $('custom-type').value,
-          url: $('custom-url').value.trim(),
-          label: $('custom-label').value.trim()
-        };
+    async function postJson(url, payload) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body.ok === false) {
+        const err = new Error(body.message || body.error || ('请求失败 (' + res.status + ')'));
+        err.status = res.status;
+        throw err;
       }
+      return body;
+    }
+    async function copyText(text, label = '已复制到剪贴板') {
       try {
-        const res = await fetch('/api/setup/complete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok || !body.ok) {
-          throw new Error(body.message || body.error || '配置保存失败，请检查输入');
+        await navigator.clipboard.writeText(text);
+        toast(label, 'ok');
+      } catch {
+        toast('复制失败，请手动复制', 'error');
+      }
+    }
+    function formatUptime(sec) {
+      const s = Number(sec) || 0;
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+      if (h > 0) return `${h} 小时 ${m} 分`;
+      if (m > 0) return `${m} 分 ${r} 秒`;
+      return `${r} 秒`;
+    }
+
+    function activeInviteUrl() {
+      const r = hostState?.room;
+      if (!r) return location.origin + '/';
+      return r.publicUrl || (location.origin + r.roomPath);
+    }
+
+    // Auto-detect stream type & update placeholder on input/type change
+    const STREAM_PLACEHOLDERS = {
+      bili: '输入 B 站房号（如 21622811）或 https://live.bilibili.com/...',
+      huya: '输入虎牙房间号（如 660000 或 lpl）或 https://www.huya.com/...',
+      hls: '输入 https://...m3u8 直播流地址',
+      flv: '输入 https://...flv 直播流地址',
+      iframe: '输入 https:// 网页播放器嵌入地址'
+    };
+    const syncStreamPlaceholder = () => {
+      $('stream-url').placeholder = STREAM_PLACEHOLDERS[$('stream-type').value] || STREAM_PLACEHOLDERS.bili;
+    };
+    $('stream-type').addEventListener('change', syncStreamPlaceholder);
+    syncStreamPlaceholder();
+
+    $('stream-url').addEventListener('input', () => {
+      if ($('stream-edit-id').value) return;
+      const v = $('stream-url').value.trim();
+      if (!v) return;
+      if (/^https:\/\/(?:(?:www\.|m\.)?huya\.com\/|liveshare\.huya\.com\/iframe\/)[a-zA-Z0-9_-]+/i.test(v)) {
+        $('stream-type').value = 'huya';
+      } else if (/^https:\/\/live\.bilibili\.com\/[0-9]+/i.test(v)) {
+        $('stream-type').value = 'bili';
+      } else if (/^[0-9]{1,12}$/.test(v)) {
+        if ($('stream-type').value !== 'huya') $('stream-type').value = 'bili';
+      } else if (/\.m3u8(?:[?#]|$)/i.test(v)) {
+        $('stream-type').value = 'hls';
+      } else if (/\.flv(?:[?#]|$)/i.test(v)) {
+        $('stream-type').value = 'flv';
+      } else if (/^https?:\/\//i.test(v) && ['bili', 'huya'].includes($('stream-type').value)) {
+        $('stream-type').value = 'iframe';
+      }
+      syncStreamPlaceholder();
+    });
+
+    function renderStreamsList() {
+      const list = $('streams-list');
+      list.textContent = '';
+      const presets = hostState?.streams || [];
+      if (!presets.length) {
+        const empty = document.createElement('p');
+        empty.className = 'hint';
+        empty.textContent = '暂无已保存的自定义直播源，在上方填写后即可保存并随时一键切换。';
+        list.appendChild(empty);
+        return;
+      }
+      const cur = hostState.channel === 'custom' ? hostState.customStream : null;
+      for (const s of presets) {
+        const isCurrent = Boolean(cur && cur.type === s.type && cur.url === s.url);
+        const row = document.createElement('div');
+        row.className = 'list-item';
+        row.dataset.active = String(isCurrent);
+
+        const main = document.createElement('div');
+        main.className = 'item-main';
+        const title = document.createElement('div');
+        title.className = 'item-title';
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = s.label || '自定义直播源';
+        const typeBadge = document.createElement('span');
+        typeBadge.className = 'badge';
+        typeBadge.textContent = TYPE_LABELS[s.type] || s.type;
+        title.append(nameSpan, typeBadge);
+        if (isCurrent) {
+          const activeBadge = document.createElement('span');
+          activeBadge.className = 'badge active';
+          activeBadge.textContent = '当前播放';
+          title.appendChild(activeBadge);
         }
-        targetPath = body.roomPath || ('/r/' + roomId + '/');
-        const inviteUrl = (body.publicUrl ? body.publicUrl + targetPath : location.origin + targetPath);
-        $('done-url').textContent = inviteUrl;
-        $('done-id').textContent = roomId;
-        $('done-pass').textContent = roomPassword;
-        $('done-admin').textContent = adminPassword;
-        $('setup-form').hidden = true;
-        $('done-panel').hidden = false;
+        const urlDiv = document.createElement('div');
+        urlDiv.className = 'item-url';
+        urlDiv.title = s.url;
+        urlDiv.textContent = s.type === 'bili'
+          ? `live.bilibili.com/${s.url}`
+          : s.type === 'huya' ? `huya.com/${s.url}` : s.url;
+        main.append(title, urlDiv);
 
-        $('copy-invite').onclick = async () => {
-          const text = `WatchParty-3D 观赛影厅已开启！\n网址：${inviteUrl}\n房间密码：${roomPassword}`;
+        const btns = document.createElement('div');
+        btns.className = 'item-btns';
+        const useBtn = document.createElement('button');
+        useBtn.type = 'button';
+        useBtn.className = isCurrent ? 'btn-mini' : 'btn-mini primary';
+        useBtn.disabled = isCurrent;
+        useBtn.textContent = isCurrent ? '播放中' : '切换播放';
+        useBtn.onclick = async () => {
           try {
-            await navigator.clipboard.writeText(text);
-            $('copy-invite').textContent = '已复制邀请';
-          } catch {}
+            await postJson('/api/host/channel', { streamId: s.id });
+            toast('已切换到：' + (s.label || s.url));
+            await refreshHostState();
+          } catch (err) { toast(err.message, 'error'); }
         };
 
-        const enterBtn = $('enter-room');
-        enterBtn.disabled = true;
-        enterBtn.onclick = () => { location.assign(targetPath); };
-        const deadline = Date.now() + 12000;
-        const poll = async () => {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'btn-mini';
+        editBtn.textContent = '编辑';
+        editBtn.onclick = () => {
+          $('stream-edit-id').value = s.id;
+          $('stream-label').value = s.label || '';
+          $('stream-type').value = s.type;
+          $('stream-url').value = s.url;
+          $('stream-cancel-edit').hidden = false;
+          $('stream-label').focus();
+        };
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-mini danger';
+        delBtn.textContent = '删除';
+        delBtn.onclick = async () => {
           try {
-            const check = await fetch('/api/room', { cache: 'no-store' });
-            if (check.ok) {
-              enterBtn.disabled = false;
-              enterBtn.textContent = '立即进入影厅';
-              return;
-            }
-          } catch {}
-          if (Date.now() < deadline) setTimeout(poll, 200);
-          else {
-            enterBtn.disabled = false;
-            enterBtn.textContent = '尝试进入影厅';
+            await postJson('/api/host/streams/delete', { id: s.id });
+            if ($('stream-edit-id').value === s.id) resetStreamForm();
+            toast('已删除直播源预设');
+            await refreshHostState();
+          } catch (err) { toast(err.message, 'error'); }
+        };
+
+        btns.append(useBtn, editBtn, delBtn);
+        row.append(main, btns);
+        list.appendChild(row);
+      }
+    }
+
+    function resetStreamForm() {
+      $('stream-edit-id').value = '';
+      $('stream-label').value = '';
+      $('stream-url').value = '';
+      $('stream-type').value = 'bili';
+      syncStreamPlaceholder();
+      $('stream-cancel-edit').hidden = true;
+    }
+
+    function renderMembers() {
+      const box = $('members-list');
+      box.textContent = '';
+      const members = hostState?.members || [];
+      $('btn-clear-chat').textContent = `清空聊天记录 (${hostState?.chatCount ?? 0})`;
+      if (!members.length) {
+        const p = document.createElement('p');
+        p.className = 'hint';
+        p.textContent = '当前影厅内暂无在线观众。';
+        box.appendChild(p);
+        return;
+      }
+      for (const m of members) {
+        const row = document.createElement('div');
+        row.className = 'list-item';
+
+        const main = document.createElement('div');
+        main.className = 'item-main';
+        const title = document.createElement('div');
+        title.className = 'item-title';
+        const nameEl = document.createElement('span');
+        nameEl.textContent = m.name;
+        const seatBadge = document.createElement('span');
+        seatBadge.className = 'badge';
+        seatBadge.textContent = m.seat ? `座位 ${m.seat}` : '站立';
+        title.append(nameEl, seatBadge);
+        if (m.team && m.team !== 'none') {
+          const teamBadge = document.createElement('span');
+          teamBadge.className = 'badge';
+          teamBadge.textContent = m.team;
+          title.appendChild(teamBadge);
+        }
+        if (m.muted) {
+          const muteBadge = document.createElement('span');
+          muteBadge.className = 'badge muted';
+          muteBadge.textContent = '已禁麦';
+          title.appendChild(muteBadge);
+        } else if (m.micOpen) {
+          const micBadge = document.createElement('span');
+          micBadge.className = 'badge active';
+          micBadge.textContent = '正在开麦';
+          title.appendChild(micBadge);
+        }
+        main.appendChild(title);
+
+        const btns = document.createElement('div');
+        btns.className = 'item-btns';
+        const muteBtn = document.createElement('button');
+        muteBtn.type = 'button';
+        muteBtn.className = 'btn-mini';
+        muteBtn.textContent = m.muted ? '解除禁麦' : '禁麦';
+        muteBtn.onclick = async () => {
+          try {
+            await postJson('/api/host/member', { memberId: m.id, action: m.muted ? 'unmute' : 'mute' });
+            toast(m.muted ? `已解除 ${m.name} 禁麦` : `已禁麦 ${m.name}`);
+            await refreshHostState();
+          } catch (err) { toast(err.message, 'error'); }
+        };
+        const kickBtn = document.createElement('button');
+        kickBtn.type = 'button';
+        kickBtn.className = 'btn-mini danger';
+        kickBtn.textContent = '踢出';
+        kickBtn.onclick = async () => {
+          try {
+            await postJson('/api/host/member', { memberId: m.id, action: 'kick' });
+            toast(`已将 ${m.name} 移出房间`);
+            await refreshHostState();
+          } catch (err) { toast(err.message, 'error'); }
+        };
+        btns.append(muteBtn, kickBtn);
+        row.append(main, btns);
+        box.appendChild(row);
+      }
+    }
+
+    function addKvCard(container, label, value) {
+      const card = document.createElement('div');
+      card.className = 'kv-card';
+      const k = document.createElement('span');
+      k.textContent = label;
+      const v = document.createElement('code');
+      v.textContent = value;
+      card.append(k, v);
+      container.appendChild(card);
+    }
+
+    function renderConsole() {
+      const st = hostState;
+      if (!st?.authorized) return;
+      const r = st.room;
+      const activeName = st.channel === 'custom'
+        ? (st.customStream?.label || '自定义直播源')
+        : (CHANNEL_NAMES[st.channel] || st.channel);
+
+      $('hdr-online').textContent = `运行中 · ${r.count} / ${r.capacity} 人`;
+      $('hdr-room-id').textContent = r.id;
+      $('hdr-channel').textContent = `当前直播：${activeName}`;
+      $('btn-remote-lock').hidden = Boolean(st.isLocalhost);
+
+      $('active-stream-title').textContent = `当前播放：${activeName}`;
+      if (st.channel === 'custom' && st.customStream) {
+        const typeLabel = TYPE_LABELS[st.customStream.type] || st.customStream.type;
+        const addr = st.customStream.type === 'bili'
+          ? `live.bilibili.com/${st.customStream.url}`
+          : st.customStream.type === 'huya' ? `huya.com/${st.customStream.url}` : st.customStream.url;
+        $('active-stream-detail').textContent = `[${typeLabel}] ${addr}`;
+      } else {
+        $('active-stream-detail').textContent = '内置官方频道路线 · 实时跟随房间切换';
+      }
+
+      for (const btn of $('builtin-channels').querySelectorAll('.ch-card')) {
+        btn.dataset.active = String(btn.dataset.channel === st.channel);
+      }
+      const isBiliActive = st.channel === 'zh' || st.channel === 'zh-official' || st.channel === 'bili1883358196' ||
+        (st.channel === 'custom' && st.customStream?.type === 'bili');
+      const biliOk = Boolean(st.biliAuth?.configured);
+      $('bili-hd-warning').hidden = !(isBiliActive && !biliOk);
+      const authBadge = $('bili-auth-badge');
+      if (biliOk) {
+        authBadge.className = 'badge active';
+        authBadge.textContent = st.biliAuth.uname ? `已启用 · 账号 ${st.biliAuth.uname}` : '已启用服务端高清分发';
+      } else {
+        authBadge.className = 'badge warn';
+        authBadge.textContent = '未配置（未登录观众可能仅见低清）';
+      }
+      if (document.activeElement !== $('cfg-hide-ip-option')) {
+        $('cfg-hide-ip-option').checked = Boolean(r.hideIpOption);
+      }
+      renderStreamsList();
+
+      if (document.activeElement !== $('huya-manual-url')) $('huya-manual-url').value = st.huyaManualUrl || '';
+      if (document.activeElement !== $('cfg-show-name')) $('cfg-show-name').value = st.show?.showName || '';
+      if (document.activeElement !== $('cfg-show-number')) $('cfg-show-number').value = st.show?.showNumber || '';
+      if (document.activeElement !== $('cfg-capacity')) $('cfg-capacity').value = String(r.capacity);
+      if (document.activeElement !== $('cfg-public-url')) $('cfg-public-url').value = r.persistedPublicOrigin || r.publicOrigin || '';
+      if (document.activeElement !== $('cfg-announcement') && !$('cfg-announcement').value) {
+        $('cfg-announcement').value = st.announcement?.text || '';
+      }
+      $('cfg-announce-current').textContent = st.announcement?.text
+        ? `当前生效公告：${st.announcement.text}`
+        : '当前无全房公告';
+
+      const inv = $('invite-cards');
+      inv.textContent = '';
+      addKvCard(inv, '本机访问地址', `http://127.0.0.1:${r.port}${r.roomPath}`);
+      if (r.publicUrl) addKvCard(inv, '公网 HTTPS 地址（可开麦）', r.publicUrl);
+      for (const lan of r.lanUrls || []) addKvCard(inv, '局域网访问地址', lan);
+
+      renderMembers();
+
+      const rt = $('runtime-cards');
+      rt.textContent = '';
+      addKvCard(rt, '监听地址与端口', `${r.host}:${r.port}`);
+      addKvCard(rt, '已持续运行', formatUptime(r.uptimeSec));
+      const stunUrls = (st.iceServers || []).flatMap(s => Array.isArray(s.urls) ? s.urls : [s.urls]).filter(Boolean);
+      addKvCard(rt, 'WebRTC ICE / STUN 节点', stunUrls.length ? stunUrls.join(' , ') : '未配置外部 STUN（仅内网直连）');
+
+      renderScreenShareConsole(st.screenShare);
+    }
+
+    let hostScreenWs = null;
+    let hostScreenPublisher = null;
+    let hostScreenSessionId = '';
+    let hostScreenStream = null;
+    let hostLiveStats = null;
+
+    function syncScreenRangeLabels() {
+      const bw = Number($('cfg-screen-bandwidth').value) || 15;
+      const br = Number($('cfg-screen-bitrate').value) || 2.5;
+      $('cfg-screen-bandwidth-val').textContent = bw.toFixed(1) + ' Mbps';
+      $('cfg-screen-bitrate-val').textContent = br.toFixed(1) + ' Mbps';
+    }
+    $('cfg-screen-bandwidth').addEventListener('input', syncScreenRangeLabels);
+    $('cfg-screen-bitrate').addEventListener('input', syncScreenRangeLabels);
+
+    function renderScreenShareConsole(ss) {
+      if (!ss) return;
+      const isHostSharing = Boolean(hostScreenPublisher && ss.active && ss.isHost);
+      const badge = $('host-screen-badge');
+      if (ss.active) {
+        badge.className = 'badge active';
+        badge.textContent = isHostSharing ? '本机正在共享' : '共享进行中';
+        $('host-screen-status-title').textContent = `${ss.sharerName || (ss.isHost ? '房主' : '观众')} 正在共享屏幕`;
+        const liveInfo = hostLiveStats?.width && hostLiveStats?.height
+          ? ` ｜ 实时推流：${hostLiveStats.width}×${hostLiveStats.height} ${hostLiveStats.fps || 0}fps ${hostLiveStats.kbps ? (hostLiveStats.kbps / 1000).toFixed(1) + ' Mbps ' : ''}${hostLiveStats.codec || ''}`
+          : '';
+        $('host-screen-status-detail').textContent =
+          `方式：${ss.transport === 'relay' ? '服务器 HTTP 中继' : 'WebRTC P2P 直连'} · 观看人数 ${ss.viewerCount ?? 0} · 带宽上限 ${Number(ss.maxBandwidthMbps).toFixed(1)} Mbps · 单路 ${Number(ss.maxBitrateMbps).toFixed(1)} Mbps${liveInfo}`;
+      } else {
+        badge.className = 'badge';
+        badge.textContent = '空闲';
+        $('host-screen-status-title').textContent = '当前未在共享屏幕';
+        $('host-screen-status-detail').textContent = '房主可在本页面一键向全房共享整个显示器、指定窗口或标签页，或开放客户端密码共享。';
+      }
+
+      $('btn-host-screen-start').hidden = isHostSharing;
+      $('btn-host-screen-stop').hidden = !isHostSharing;
+      $('btn-host-screen-force-stop').hidden = !ss.active || isHostSharing;
+
+      const passBadge = $('cfg-screen-pass-badge');
+      if (ss.passwordConfigured) {
+        passBadge.className = 'badge active';
+        passBadge.textContent = ss.allowClientShare ? '客户端共享已开放（密码已配置）' : '密码已配置（当前未开放客户端）';
+      } else {
+        passBadge.className = 'badge warn';
+        passBadge.textContent = '未配置共享密码';
+      }
+
+      if (document.activeElement !== $('cfg-screen-allow-client')) {
+        $('cfg-screen-allow-client').checked = Boolean(ss.allowClientShare);
+      }
+      if (document.activeElement !== $('cfg-screen-bandwidth')) {
+        $('cfg-screen-bandwidth').value = String(ss.maxBandwidthMbps ?? 15);
+      }
+      if (document.activeElement !== $('cfg-screen-bitrate')) {
+        $('cfg-screen-bitrate').value = String(ss.maxBitrateMbps ?? 2.5);
+      }
+      if (document.activeElement !== $('cfg-screen-transport')) {
+        $('cfg-screen-transport').value = ss.transport || 'p2p';
+      }
+      syncScreenRangeLabels();
+      $('screen-cf-warning').hidden = !(ss.cloudflareDetected || $('cfg-screen-transport').value === 'relay');
+    }
+
+    $('cfg-screen-transport').addEventListener('change', () => {
+      $('screen-cf-warning').hidden = !(hostState?.screenShare?.cloudflareDetected || $('cfg-screen-transport').value === 'relay');
+    });
+
+    function cleanupHostScreenShare(notifyServer = true) {
+      hostLiveStats = null;
+      if (hostScreenPublisher) {
+        hostScreenPublisher.stop();
+        hostScreenPublisher = null;
+      }
+      if (hostScreenStream) {
+        for (const t of hostScreenStream.getTracks()) try { t.stop(); } catch {}
+        hostScreenStream = null;
+      }
+      hostScreenSessionId = '';
+      const preview = $('host-screen-preview');
+      if (preview) {
+        preview.hidden = true;
+        preview.pause();
+        preview.srcObject = null;
+      }
+      if (hostScreenWs) {
+        if (notifyServer && hostScreenWs.readyState === WebSocket.OPEN) {
+          hostScreenWs.send(JSON.stringify({ type: 'host-screen-stop' }));
+        }
+        hostScreenWs.close();
+        hostScreenWs = null;
+      }
+    }
+
+    $('btn-host-screen-start').onclick = async () => {
+      if (!window.captureDisplayMedia || !window.createScreenSharePublisher) {
+        toast('屏幕共享脚本未就绪，请刷新页面重试', 'error');
+        return;
+      }
+      let stream = null;
+      const preset = $('cfg-host-screen-preset').value || '1080p30';
+      const qualityMode = $('cfg-host-screen-quality').value || 'detail';
+      try {
+        stream = await window.captureDisplayMedia({ includeAudio: $('cfg-host-screen-audio').checked, preset });
+      } catch (err) {
+        toast(window.formatCaptureError ? window.formatCaptureError(err) : (err.message || '取消屏幕共享'), 'error');
+        return;
+      }
+      cleanupHostScreenShare(false);
+      hostScreenStream = stream;
+      const preview = $('host-screen-preview');
+      preview.srcObject = stream;
+      preview.hidden = false;
+      preview.play().catch(() => {});
+
+      const wsUrl = new URL('/ws-host-screen', location.href);
+      wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(wsUrl);
+      hostScreenWs = ws;
+      ws.onopen = () => {
+        ws.send(JSON.stringify({
+          type: 'host-screen-start',
+          maxBandwidthMbps: Number($('cfg-screen-bandwidth').value) || 15,
+          maxBitrateMbps: Number($('cfg-screen-bitrate').value) || 2.5,
+        }));
+      };
+      ws.onmessage = ev => {
+        let m; try { m = JSON.parse(ev.data); } catch { return; }
+        if (m.type === 'host-screen-started') {
+          if (!m.ok || !m.state) {
+            cleanupHostScreenShare(false);
+            toast(m.message || '启动共享失败', 'error');
+            return;
           }
+          hostScreenSessionId = m.state.sessionId;
+          hostScreenPublisher = window.createScreenSharePublisher({
+            stream,
+            sessionId: hostScreenSessionId,
+            peerId: 'host',
+            transport: m.state.transport,
+            iceServers: m.iceServers || hostState?.iceServers || [],
+            maxBandwidthMbps: m.state.maxBandwidthMbps,
+            maxBitrateMbps: m.state.maxBitrateMbps,
+            preset,
+            qualityMode,
+            sendSignal: payload => {
+              if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'screen-signal', ...payload }));
+            },
+            onStats: st => {
+              hostLiveStats = st;
+              if (hostState?.screenShare) renderScreenShareConsole(hostState.screenShare);
+            },
+            onEnded: () => {
+              hostLiveStats = null;
+              cleanupHostScreenShare(true);
+              toast('本机屏幕共享已结束');
+              refreshHostState().catch(() => {});
+            },
+          });
+          for (const vid of m.viewerIds || []) void hostScreenPublisher.addViewer(vid);
+          toast('房主屏幕共享已开启并推送至影厅银幕！');
+          refreshHostState().catch(() => {});
+        } else if (m.type === 'screen-share-viewer-join') {
+          if (hostScreenPublisher && m.sessionId === hostScreenSessionId) void hostScreenPublisher.addViewer(m.viewerId);
+        } else if (m.type === 'screen-share-viewer-leave') {
+          if (hostScreenPublisher && m.sessionId === hostScreenSessionId) hostScreenPublisher.removeViewer(m.viewerId);
+        } else if (m.type === 'screen-signal') {
+          if (hostScreenPublisher && m.sessionId === hostScreenSessionId) void hostScreenPublisher.handleSignal(m);
+        } else if (m.type === 'screen-share-stopped') {
+          cleanupHostScreenShare(false);
+          refreshHostState().catch(() => {});
+        }
+      };
+      ws.onclose = () => {
+        if (hostScreenWs === ws) {
+          cleanupHostScreenShare(false);
+          refreshHostState().catch(() => {});
+        }
+      };
+      ws.onerror = () => {
+        toast('屏幕共享信令连接失败', 'error');
+        cleanupHostScreenShare(false);
+      };
+    };
+
+    $('btn-host-screen-stop').onclick = async () => {
+      cleanupHostScreenShare(true);
+      await postJson('/api/host/screen-share/stop', {}).catch(() => {});
+      toast('已停止本机屏幕共享');
+      await refreshHostState();
+    };
+    $('btn-host-screen-force-stop').onclick = async () => {
+      try {
+        await postJson('/api/host/screen-share/stop', {});
+        toast('已强制中断当前客户端屏幕共享');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+
+    $('gen-cfg-screen-password').onclick = () => { $('cfg-screen-password').value = randomPass(8); };
+    $('clear-cfg-screen-password').onclick = async () => {
+      try {
+        $('cfg-screen-password').value = '';
+        await postJson('/api/host/screen-share/config', { clearPassword: true });
+        toast('已清除客户端共享密码');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+
+    $('screen-share-config-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const payload = {
+        allowClientShare: $('cfg-screen-allow-client').checked,
+        maxBandwidthMbps: Number($('cfg-screen-bandwidth').value),
+        maxBitrateMbps: Number($('cfg-screen-bitrate').value),
+        transport: $('cfg-screen-transport').value,
+      };
+      const pw = $('cfg-screen-password').value;
+      if (pw) payload.password = pw;
+      try {
+        await postJson('/api/host/screen-share/config', payload);
+        if (hostScreenPublisher) {
+          hostScreenPublisher.updateLimits({
+            maxBandwidthMbps: payload.maxBandwidthMbps,
+            maxBitrateMbps: payload.maxBitrateMbps,
+          });
+        }
+        $('cfg-screen-password').value = '';
+        toast('屏幕共享参数与权限已保存');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    async function refreshHostState() {
+      const res = await fetch('/api/host/state', { cache: 'no-store' });
+      const data = await res.json();
+      if (!data.authorized) {
+        $('host-console-view').hidden = true;
+        $('host-unlock-view').hidden = false;
+        document.body.classList.remove('console-mode');
+        $('unlock-room-id').textContent = data.roomId || '';
+        $('unlock-go-room').onclick = () => {
+          location.assign(data.roomId ? `/r/${data.roomId}/` : '/');
         };
-        setTimeout(poll, 220);
+        return false;
+      }
+      hostState = data;
+      $('setup-wizard-view').hidden = true;
+      $('host-unlock-view').hidden = true;
+      $('host-console-view').hidden = false;
+      document.body.classList.add('console-mode');
+      renderConsole();
+      return true;
+    }
+
+    function activateTab(tabId) {
+      const tabs = document.querySelectorAll('.tab-btn');
+      const panels = document.querySelectorAll('[role="tabpanel"]');
+      for (const t of tabs) {
+        const selected = t.id === tabId;
+        t.setAttribute('aria-selected', String(selected));
+      }
+      for (const p of panels) {
+        p.hidden = p.getAttribute('aria-labelledby') !== tabId;
+      }
+      clearInterval(pollTimer);
+      if (tabId === 'tab-members' || tabId === 'tab-screen') {
+        refreshHostState().catch(() => {});
+        pollTimer = setInterval(() => {
+          if (!document.hidden && !$('host-console-view').hidden) refreshHostState().catch(() => {});
+        }, 5000);
+      }
+    }
+
+    for (const btn of document.querySelectorAll('.tab-btn')) {
+      btn.onclick = () => activateTab(btn.id);
+    }
+
+    // Console Event Bindings
+    $('btn-enter-cinema').onclick = () => {
+      if (hostState?.room?.roomPath) location.assign(hostState.room.roomPath);
+    };
+    $('btn-refresh').onclick = () => refreshHostState().then(() => toast('已刷新状态')).catch(e => toast(e.message, 'error'));
+    $('btn-copy-invite').onclick = $('btn-copy-invite-2').onclick = () => {
+      copyText(`WatchParty-3D 观赛影厅已开启！\n网址：${activeInviteUrl()}`, '已复制影厅网址');
+    };
+    $('btn-remote-lock').onclick = async () => {
+      try {
+        await postJson('/api/host/lock', {});
+        hostState = null;
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+
+    for (const btn of $('builtin-channels').querySelectorAll('.ch-card')) {
+      btn.onclick = async () => {
+        try {
+          await postJson('/api/host/channel', { channel: btn.dataset.channel });
+          toast('已切换至 ' + btn.querySelector('strong').textContent);
+          await refreshHostState();
+        } catch (err) { toast(err.message, 'error'); }
+      };
+    }
+
+    async function saveStreamPreset(activate) {
+      const id = $('stream-edit-id').value.trim();
+      const label = $('stream-label').value.trim();
+      const type = $('stream-type').value;
+      const url = $('stream-url').value.trim();
+      if (!label || !url) {
+        toast('请填写频道名称与直播地址', 'error');
+        return;
+      }
+      await postJson('/api/host/streams', { ...(id ? { id } : {}), label, type, url, activate });
+      resetStreamForm();
+      toast(activate ? '已保存并切换播放：' + label : '已保存到直播流预设列表');
+      await refreshHostState();
+    }
+    $('stream-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      try { await saveStreamPreset(true); } catch (err) { toast(err.message, 'error'); }
+    });
+    $('stream-save-only').onclick = async () => {
+      try { await saveStreamPreset(false); } catch (err) { toast(err.message, 'error'); }
+    };
+    $('stream-cancel-edit').onclick = resetStreamForm;
+
+    $('huya-manual-save').onclick = async () => {
+      try {
+        await postJson('/api/host/huya-manual', { url: $('huya-manual-url').value });
+        toast('已更新虎牙手动备用源');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+    $('huya-manual-clear').onclick = async () => {
+      try {
+        $('huya-manual-url').value = '';
+        await postJson('/api/host/huya-manual', { url: '' });
+        toast('已清除虎牙手动备用源');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+
+    $('show-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      try {
+        await postJson('/api/host/show', {
+          showName: $('cfg-show-name').value.trim(),
+          showNumber: $('cfg-show-number').value.trim()
+        });
+        toast('场次与门票信息已更新');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    $('capacity-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      try {
+        await postJson('/api/host/capacity', { capacity: Number($('cfg-capacity').value) });
+        toast('人数上限已更新并持久化');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    $('announce-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      try {
+        await postJson('/api/host/announcement', { text: $('cfg-announcement').value });
+        toast('全房公告已发布');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    $('btn-clear-announce').onclick = async () => {
+      try {
+        $('cfg-announcement').value = '';
+        await postJson('/api/host/announcement', { text: '' });
+        toast('已清空全房公告');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+
+    $('btn-mute-all').onclick = async () => {
+      try { await postJson('/api/host/member', { action: 'mute-all' }); toast('已开启全员禁麦'); await refreshHostState(); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+    $('btn-unmute-all').onclick = async () => {
+      try { await postJson('/api/host/member', { action: 'unmute-all' }); toast('已解除全员禁麦'); await refreshHostState(); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+    $('btn-clear-chat').onclick = async () => {
+      try { await postJson('/api/host/chat/clear', {}); toast('已清空房间聊天历史'); await refreshHostState(); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+    $('btn-kick-all').onclick = async () => {
+      if (!confirm('确认踢出当前所有在线观众吗？')) return;
+      try {
+        const res = await postJson('/api/host/member', { action: 'kick-all' });
+        toast(`已清场（移出 ${res.kicked ?? 0} 人）`);
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+
+    $('gen-cfg-room-pass').onclick = () => { $('cfg-room-pass').value = randomPass(10); };
+    $('gen-cfg-admin-pass').onclick = () => { $('cfg-admin-pass').value = randomPass(12); };
+
+    $('room-pass-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      try {
+        await postJson('/api/host/password', { password: $('cfg-room-pass').value });
+        $('cfg-room-pass').value = '';
+        toast('房间入场密码已更新');
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    $('admin-pass-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      try {
+        await postJson('/api/host/admin-password', { password: $('cfg-admin-pass').value });
+        $('cfg-admin-pass').value = '';
+        toast('管理员密码已更新并即时生效');
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    $('public-url-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      try {
+        await postJson('/api/host/public-url', { publicUrl: $('cfg-public-url').value.trim() });
+        toast('公网访问地址已更新');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    $('btn-jump-bili-auth').onclick = () => {
+      const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+      $('bili-auth-box').scrollIntoView({ behavior, block: 'center' });
+      $('bili-sessdata-input').focus();
+    };
+    $('bili-auth-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const raw = $('bili-sessdata-input').value.trim();
+      if (!raw) {
+        toast('请先粘贴 B 站 SESSDATA', 'error');
+        return;
+      }
+      $('bili-auth-save').disabled = true;
+      try {
+        const res = await postJson('/api/host/bili-auth', { sessdata: raw });
+        $('bili-sessdata-input').value = '';
+        toast(res.biliAuth?.uname ? `验证成功！已启用 ${res.biliAuth.uname} 高清分发` : 'B 站高清登录态已保存');
+        await refreshHostState();
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        $('bili-auth-save').disabled = false;
+      }
+    });
+    $('bili-auth-clear').onclick = async () => {
+      try {
+        $('bili-sessdata-input').value = '';
+        await postJson('/api/host/bili-auth', { clear: true });
+        toast('已清除服务端 B 站登录态');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+    $('btn-save-login-options').onclick = async () => {
+      try {
+        await postJson('/api/host/login-options', { hideIpOption: $('cfg-hide-ip-option').checked });
+        toast('客户端登录窗口选项已保存');
+        await refreshHostState();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+
+    $('unlock-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const errBox = $('unlock-error');
+      errBox.hidden = true;
+      $('unlock-submit').disabled = true;
+      try {
+        const res = await postJson('/api/host/unlock', { password: $('unlock-password').value });
+        $('unlock-password').value = '';
+        hostState = res;
+        $('host-unlock-view').hidden = true;
+        $('host-console-view').hidden = false;
+        document.body.classList.add('console-mode');
+        renderConsole();
       } catch (err) {
         errBox.textContent = err.message;
         errBox.hidden = false;
-        submitBtn.disabled = false;
+      } finally {
+        $('unlock-submit').disabled = false;
       }
     });
+
+    // Initial Setup Wizard Logic
+    function initWizard(statusData) {
+      $('setup-wizard-view').hidden = false;
+      $('host-unlock-view').hidden = true;
+      $('host-console-view').hidden = true;
+      document.body.classList.remove('console-mode');
+
+      $('gen-id').onclick = () => { $('room-id').value = randomDigits(8); };
+      $('gen-pass').onclick = () => { $('room-password').value = randomPass(12); };
+      $('gen-admin').onclick = () => { $('admin-password').value = randomPass(12); };
+      const syncWizardBiliTip = () => {
+        const ch = $('channel').value;
+        $('custom-box').hidden = ch !== 'custom';
+        const isBili = ch === 'zh' || ch === 'zh-official' || ch === 'bili1883358196' ||
+          (ch === 'custom' && $('custom-type').value === 'bili');
+        $('setup-bili-tip').hidden = !isBili;
+        $('custom-url').placeholder = STREAM_PLACEHOLDERS[$('custom-type').value] || STREAM_PLACEHOLDERS.bili;
+      };
+      $('channel').onchange = syncWizardBiliTip;
+      $('custom-type').onchange = syncWizardBiliTip;
+      syncWizardBiliTip();
+
+      $('room-id').value = statusData?.suggestedRoomId || randomDigits(8);
+      $('room-password').value = randomPass(10);
+      $('admin-password').value = randomPass(12);
+      if (statusData?.defaultCapacity) $('capacity').value = String(statusData.defaultCapacity);
+      if (statusData?.port) $('port-hint').textContent = String(statusData.port);
+      if (statusData?.publicUrl) $('public-url').value = statusData.publicUrl;
+
+      let targetPath = '/';
+      $('setup-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        const errBox = $('error-box');
+        errBox.hidden = true;
+        const submitBtn = $('submit-btn');
+        submitBtn.disabled = true;
+        const roomId = $('room-id').value.trim();
+        const roomPassword = $('room-password').value;
+        const adminPassword = $('admin-password').value;
+        const capacity = Number($('capacity').value);
+        const showName = $('show-name').value.trim();
+        const channel = $('channel').value;
+        const publicUrl = $('public-url').value.trim();
+        const payload = { roomId, roomPassword, adminPassword, capacity, showName, channel, publicUrl };
+        if (channel === 'custom') {
+          payload.customStream = {
+            type: $('custom-type').value,
+            url: $('custom-url').value.trim(),
+            label: $('custom-label').value.trim()
+          };
+        }
+        try {
+          const body = await postJson('/api/setup/complete', payload);
+          targetPath = body.roomPath || ('/r/' + roomId + '/');
+          const inviteUrl = (body.publicUrl ? body.publicUrl + targetPath : location.origin + targetPath);
+          $('done-url').textContent = inviteUrl;
+          $('done-id').textContent = roomId;
+          $('done-pass').textContent = roomPassword;
+          $('done-admin').textContent = adminPassword;
+          $('setup-form').hidden = true;
+          $('done-panel').hidden = false;
+
+          $('copy-invite').onclick = () => copyText(`WatchParty-3D 观赛影厅已开启！\n网址：${inviteUrl}\n房间密码：${roomPassword}`, '已复制邀请信息');
+
+          const enterBtn = $('enter-room');
+          enterBtn.disabled = true;
+          enterBtn.onclick = () => { location.assign(targetPath); };
+          const openConsoleBtn = $('open-host-console');
+          openConsoleBtn.onclick = () => { refreshHostState().catch(() => location.reload()); };
+          const deadline = Date.now() + 12000;
+          const poll = async () => {
+            try {
+              const check = await fetch('/api/room', { cache: 'no-store' });
+              if (check.ok) {
+                enterBtn.disabled = false;
+                enterBtn.textContent = '进入影厅（点此继续）';
+                openConsoleBtn.hidden = false;
+                return;
+              }
+            } catch {}
+            if (Date.now() < deadline) setTimeout(poll, 200);
+            else {
+              enterBtn.disabled = false;
+              enterBtn.textContent = '进入影厅';
+            }
+          };
+          setTimeout(poll, 240);
+        } catch (err) {
+          errBox.textContent = err.message;
+          errBox.hidden = false;
+          submitBtn.disabled = false;
+        }
+      });
+    }
+
+    (async () => {
+      try {
+        const res = await fetch('/api/setup/status', { cache: 'no-store' });
+        const statusData = res.ok ? await res.json() : null;
+        if (statusData && statusData.needsSetup === false) {
+          await refreshHostState();
+          return;
+        }
+        initWizard(statusData);
+      } catch {
+        initWizard(null);
+      }
+    })();
   </script>
 </body>
 </html>

@@ -230,12 +230,22 @@ export function extractTunnelUrl(text) {
   return match ? match[0].toLowerCase() : null;
 }
 
-export async function startQuickTunnel({
-  binaryPath,
-  localUrl,
-  timeoutMs = 30000,
-  onLog,
-} = {}) {
+export function isTunnelRateLimited(text) {
+  return typeof text === 'string' && /429|Tunnelstore request failed|too many requests/i.test(text);
+}
+
+export function formatTunnel429Help() {
+  return [
+    '原因分析：Cloudflare 免费匿名临时隧道接口（trycloudflare.com）返回了 HTTP 429 请求限流。',
+    '这通常是因为当前出口 IP（如机场/VPN/代理共享出口节点）或短时间内频繁重启创建了过多临时隧道。',
+    '解决方法（任选其一）：',
+    '  1. 关闭或切换代理节点后等待 1–3 分钟再重试；',
+    '  2. 在启动菜单改选 [3] Cloudflare 固定隧道 Token（Zero Trust 免费账户即可创建，永不限 429 且域名固定）；',
+    '  3. 改选 [2] 本地/局域网/公网 IP 或配合 SakuraFrp 等内网穿透启动（本地后台仍可通过 127.0.0.1 访问）。',
+  ].join('\n');
+}
+
+async function runQuickTunnelAttempt({ binaryPath, localUrl, timeoutMs, onLog, spawnProc = spawn }) {
   const args = [
     'tunnel',
     '--protocol', 'http2',
@@ -243,7 +253,7 @@ export async function startQuickTunnel({
     '--no-autoupdate',
     '--url', localUrl,
   ];
-  const proc = spawn(binaryPath, args, {
+  const proc = spawnProc(binaryPath, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -255,7 +265,9 @@ export async function startQuickTunnel({
       if (!settled) {
         settled = true;
         proc.kill('SIGTERM');
-        reject(Error(`等待 cloudflared 分配域名超时（${timeoutMs}ms）。最近输出：\n${recentLogs.slice(-600)}`));
+        const err = Error(`等待 cloudflared 分配域名超时（${timeoutMs}ms）。最近输出：\n${recentLogs.slice(-600)}`);
+        err.recentLogs = recentLogs;
+        reject(err);
       }
     }, timeoutMs);
 
@@ -277,6 +289,7 @@ export async function startQuickTunnel({
       if (!settled) {
         settled = true;
         clearTimeout(timer);
+        err.recentLogs = recentLogs;
         reject(err);
       }
     });
@@ -284,7 +297,9 @@ export async function startQuickTunnel({
       if (!settled) {
         settled = true;
         clearTimeout(timer);
-        reject(Error(`cloudflared 提前退出 (code ${code})。输出：\n${recentLogs.slice(-600)}`));
+        const err = Error(`cloudflared 提前退出 (code ${code})。输出：\n${recentLogs.slice(-600)}`);
+        err.recentLogs = recentLogs;
+        reject(err);
       }
     });
   });
@@ -295,4 +310,112 @@ export async function startQuickTunnel({
     }
   };
   return { url, process: proc, stop };
+}
+
+export async function startQuickTunnel({
+  binaryPath,
+  localUrl,
+  timeoutMs = 30000,
+  maxAttempts = 3,
+  retryDelayMs = 2500,
+  onLog,
+  log = console.log,
+  spawnProc = spawn,
+} = {}) {
+  const attempts = Math.max(1, Number(maxAttempts) || 1);
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return await runQuickTunnelAttempt({ binaryPath, localUrl, timeoutMs, onLog, spawnProc });
+    } catch (err) {
+      lastError = err;
+      const text = `${err?.recentLogs || ''}\n${err?.message || ''}`;
+      if (attempt < attempts) {
+        const waitMs = retryDelayMs * attempt;
+        const reason = isTunnelRateLimited(text) ? 'Cloudflare 临时隧道限流 (429)' : 'Cloudflare 临时隧道尚未就绪';
+        log?.(`${reason}，${(waitMs / 1000).toFixed(1)} 秒后进行第 ${attempt + 1}/${attempts} 次重试...`);
+        await new Promise(r => setTimeout(r, waitMs));
+        continue;
+      }
+      if (isTunnelRateLimited(text)) {
+        const wrapped = Error(`${err.message}\n\n${formatTunnel429Help()}`);
+        wrapped.code = 'CLOUDFLARE_429';
+        wrapped.cause = err;
+        throw wrapped;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
+export async function startNamedTunnel({
+  binaryPath,
+  token,
+  timeoutMs = 25000,
+  onLog,
+} = {}) {
+  const cleanToken = typeof token === 'string' ? token.trim() : '';
+  if (!cleanToken || /\s|[\p{Cc}\p{Cf}]/u.test(cleanToken)) {
+    throw Error('Cloudflare 固定隧道 Token 无效，不能包含空格或控制字符。');
+  }
+  const args = [
+    'tunnel',
+    '--protocol', 'http2',
+    '--edge-ip-version', '4',
+    '--no-autoupdate',
+    'run',
+    '--token', cleanToken,
+  ];
+  const proc = spawn(binaryPath, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  let recentLogs = '';
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        proc.kill('SIGTERM');
+        reject(Error(`等待 Cloudflare 固定隧道连接超时（${timeoutMs}ms）。最近输出：\n${recentLogs.slice(-600)}`));
+      }
+    }, timeoutMs);
+
+    const onChunk = chunk => {
+      const text = chunk.toString('utf8');
+      recentLogs = (recentLogs + text).slice(-2000);
+      onLog?.(text);
+      if (settled) return;
+      if (/Registered tunnel connection|Connected to/i.test(text)) {
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    proc.stdout?.on('data', onChunk);
+    proc.stderr?.on('data', onChunk);
+    proc.once('error', err => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+    proc.once('exit', code => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(Error(`cloudflared 固定隧道提前退出 (code ${code})。输出：\n${recentLogs.slice(-600)}`));
+      }
+    });
+  });
+
+  const stop = () => {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      proc.kill('SIGTERM');
+    }
+  };
+  return { process: proc, stop };
 }

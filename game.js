@@ -1043,13 +1043,14 @@
     onMarksReset() { surfacePings.clear(); },
     onReset() { clearWatchMicFeedback(); watchControls.disconnect(); localAdmission(); },
     onJoined(ticket, self) { surfacePings.clear(); micLevel.stop(); admit(ticket, self); syncPropDesign(); watchControls.connect(); },
+    onScreenShareState(active, state) { watchControls.setScreenShareActive(active, state); },
     onOccupancy(occupied) {
       if (view === 'neighbor' && observer && occupied.has(observer.label)) {
         setObserver(seat || layout.nearest(pos));
       }
     },
   });
-  const watchControls = createWatchControls(room, frame);
+  const watchControls = createWatchControls(room, frame, broadcast, document.getElementById('synced-program'));
   function syncPropDesign() {
     const design = window.cinemaPropEditor?.getDesign();
     if (design) {

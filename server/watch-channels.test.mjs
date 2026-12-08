@@ -34,6 +34,8 @@ test('the room channel drives direct playback without tab capture and stale play
   assert.equal(loads,2);
   change('zh');
   assert.equal(current(),'zh');
+  change('zh-official');
+  assert.equal(current(),'zh-official');
   change('bili1883358196');
   assert.equal(current(),'bili1883358196');
   assert.equal(new URL(src).searchParams.get('roomChannel'),'1');

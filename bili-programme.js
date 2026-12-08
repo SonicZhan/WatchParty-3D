@@ -3,7 +3,7 @@
 // The signed URL is issued to this viewer. Keep it in this page for its lifetime.
 window.createBiliProgramme = function createBiliProgramme({stage, status, announce, confirmSound, volume, roomPlayback = true}) {
   const origin = 'https://www.bilibili.com';
-  const title = 'B站赛事主台';
+  const title = 'B站官流 · 玩机器解说';
   const roomId = '21622811';
   let frame, video, hls, commentary, peer, lastStatus, poll, acquiring, refresh, watchdog;
   let phase = 'source', blended = false, requestedHD = false, closed = false;
@@ -114,7 +114,7 @@ window.createBiliProgramme = function createBiliProgramme({stage, status, announ
       sendpanel:'0',send:'0',entrance:'0',recommend:'0',enableAutoPlayTips:'0',mute:audioRoute === 'official' && volume() > 0 ? '0' : '1'});
     frame.src = origin + '/blackboard/live/live-activity-player.html?' + params;
     frame.addEventListener('load', applyVolume);
-    stage.append(frame); status.textContent = '正在连接 B站赛事主台…';
+    stage.append(frame); status.textContent = '正在连接 B站官流（玩机器解说）…';
     publish();
   }
   function message(e) {
@@ -128,7 +128,7 @@ window.createBiliProgramme = function createBiliProgramme({stage, status, announ
       tryDirect(op.value?.playurl);
       if (!video && !acquiring) acquiring = setTimeout(() => { acquiring = null; requestAddress(); }, 4500);
     } else if (op.type === 'liveStateChange' && op.value?.status === 0) {
-      sourceOnline = false; status.textContent = 'B站赛事主台已下播';
+      sourceOnline = false; status.textContent = 'B站官流已下播';
     } else if (op.type === 'NotAutoPlay') status.textContent = '点击影厅开始观赛';
     else if (op.type === 'volumeChange' && audioRoute === 'official' && volume() > 0 && op.value?.disabled === false && op.value.value > 0) confirmSound();
   }

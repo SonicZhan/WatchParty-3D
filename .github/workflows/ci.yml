@@ -26,6 +26,8 @@ jobs:
             server/room.mjs \
             server/room-admin.mjs \
             server/room-setup.mjs \
+            server/host-console.mjs \
+            server/screen-share.mjs \
             server/tunnel.mjs \
             server/launcher.mjs \
             server/watch-relay.mjs \
@@ -36,6 +38,7 @@ jobs:
             server/programme-clock.mjs \
             game.js \
             room-client.js \
+            screen-share.js \
             settings.js \
             voice.js \
             watch-controls.js \
@@ -78,4 +81,5 @@ jobs:
             server/webm-window.test.mjs \
             server/pgl-live.test.mjs \
             server/huya-programme.test.mjs \
-            server/bili-advent.test.mjs
+            server/bili-advent.test.mjs \
+            server/screen-share.test.mjs

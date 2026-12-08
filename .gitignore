@@ -5,6 +5,7 @@ server/.local/
 server/state/
 server/data/
 runtime/
+dist/
 *.env
 .env
 *.log

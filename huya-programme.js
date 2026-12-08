@@ -1,8 +1,9 @@
 'use strict';
 
-window.createHuyaProgramme = function ({stage, status, announce, volume, confirmSound}) {
+window.createHuyaProgramme = function ({stage, status, announce, volume, confirmSound, apiUrl = '/api/huya', danmuUrl = '/api/huya-danmu', roomId = '10188', title = 'DANK1NG · 虎牙 10188'}) {
   const origin = 'https://liveshare.huya.com';
-  const label = 'DANK1NG · 虎牙 10188';
+  const label = title || ('虎牙 ' + roomId);
+  const shortName = roomId === '10188' ? 'DANK1NG' : label;
   let latest, key, video, frame, watchdog, activeRequest, hls, flv, flvLoader, hideTimer, danmu;
   let danmuEnabled = true;
   let closed = false, preferChat = false, frameMuted, framePlaying = false;
@@ -69,10 +70,10 @@ window.createHuyaProgramme = function ({stage, status, announce, volume, confirm
     const params = new URLSearchParams({simple:'1', danmu:'1', hideActivity:'1'});
     frameMuted = volume() <= 0;
     if (frameMuted) params.set('mute','1');
-    frame.src = origin + '/iframe/10188?' + params;
+    frame.src = origin + '/iframe/' + encodeURIComponent(roomId) + '?' + params;
     stage.insertBefore(frame,toggle);
     reveal();
-    status.textContent = latest?.state === 'offline' ? 'DANK1NG 当前未开播' : '';
+    status.textContent = latest?.state === 'offline' ? (shortName + ' 当前未开播') : '';
     announce(label, latest?.state === 'offline' ? '未开播' : '虎牙官方播放器 · 原生弹幕');
     showToggle();
   }
@@ -130,7 +131,7 @@ window.createHuyaProgramme = function ({stage, status, announce, volume, confirm
     el.crossOrigin='anonymous';
     el.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:black';
     stage.insertBefore(el,toggle);
-    if (latest.state==='live' && window.createHuyaDanmu) {
+    if (latest.state==='live' && danmuUrl && window.createHuyaDanmu) {
       danmu=window.createHuyaDanmu(stage);danmu.setEnabled(danmuEnabled);
     }
     reveal();
@@ -149,7 +150,7 @@ window.createHuyaProgramme = function ({stage, status, announce, volume, confirm
           (!refreshedAfterFailure && source.expiresAt != null && source.expiresAt <= Date.now()+5000))) {
         refreshedAfterFailure = true;
         removeMedia();
-        status.textContent = '正在重新连接 DANK1NG…';
+        status.textContent = '正在重新连接 ' + shortName + '…';
         void refresh(true);
         return;
       }
@@ -248,7 +249,8 @@ window.createHuyaProgramme = function ({stage, status, announce, volume, confirm
     activeRequest = request;
     const timeout = setTimeout(()=>request.abort(),7000);
     try {
-      const response = await fetch(fresh ? '/api/huya?fresh=1' : '/api/huya',{signal:request.signal,cache:'no-store',credentials:'same-origin'});
+      const fetchUrl = fresh ? (apiUrl + (apiUrl.includes('?') ? '&fresh=1' : '?fresh=1')) : apiUrl;
+      const response = await fetch(fetchUrl,{signal:request.signal,cache:'no-store',credentials:'same-origin'});
       if (!response.ok) throw Error('status unavailable');
       const info=await response.json();
       if (closed || activeRequest !== request) return;
@@ -296,7 +298,7 @@ window.createHuyaProgramme = function ({stage, status, announce, volume, confirm
   });
   danmuToggle.addEventListener('click',()=>{danmuEnabled=!danmuEnabled;danmu?.setEnabled(danmuEnabled);showToggle();reveal();});
   window.addEventListener('message',message);
-  status.textContent='正在连接 DANK1NG…';
+  status.textContent='正在连接 ' + shortName + '…';
   toggle.hidden=true;reveal();
   void refresh(true);
   const timer = setInterval(refresh,35000);

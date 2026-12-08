@@ -46,6 +46,7 @@
           tabindex="-1"
           allowfullscreen
         ></iframe>
+        <video id="synced-program" playsinline autoplay hidden></video>
       </div>
       <!-- Speaker icon adapted from Uiverse, vinodjangid07 (Vinod Jangid), MIT.
       Copyright 2026 vinodjangid07 (Vinod Jangid). Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. https://uiverse.io/vinodjangid07/average-jellyfish-29 -->
@@ -156,7 +157,7 @@
       <div id="watch-hover-zone" aria-hidden="true"></div>
       <div id="watch-hover-exit" aria-hidden="true"></div>
       <div id="watch-tools">
-        <div><strong id="station-name">B站赛事主台</strong><span id="station-info">官播原声</span></div>
+        <div><strong id="station-name">B站官流 · 玩机器解说</strong><span id="station-info">官播原声</span></div>
         <button type="button" id="retry-stream">重载直播</button>
         <button type="button" id="sync-focus-sound">开启比赛声音</button>
       </div>
@@ -282,20 +283,9 @@
           </div>
           <div class="gh-checks">
             <label class="relay-choice"><input id="room-remember" type="checkbox" checked /> 在此设备记住本房登录（下次免弹窗直连）</label>
-            <label class="relay-choice"><input id="room-hide-ip" type="checkbox" disabled /> 向同房玩家隐藏我的 IP（语音经服务器中继）</label>
+            <label id="room-hide-ip-row" class="relay-choice"><input id="room-hide-ip" type="checkbox" disabled /> 向同房玩家隐藏我的 IP（语音经服务器中继）</label>
           </div>
           <button id="join-room" type="submit" class="gh-btn-primary">进入影厅</button>
-          <div class="gh-divider" aria-hidden="true"><span>或</span></div>
-          <div class="gh-oauth-group">
-            <button id="room-oauth-nbt" class="gh-btn-oauth" type="button" data-provider="nbt">
-              <img class="gh-oauth-logo" src="assets/cinema/nbt-esports-logo.png" alt="" width="22" height="22" />
-              <span>使用宁理电竞社账号登录</span>
-              <span class="gh-oauth-tag">敬请期待</span>
-            </button>
-          </div>
-          <p class="gh-auth-footer">
-            社团联动：<a href="https://cn.nbtesportsclub.online/" target="_blank" rel="noopener noreferrer">宁波理工电竞社</a>
-          </p>
         </form>
         <div id="room-mic-guide" class="gh-mic-guide" role="status" aria-live="polite" hidden>
           <div class="gh-mic-guide-head">
@@ -349,6 +339,7 @@
             <button type="button" id="settings-tab-controls" role="tab" aria-selected="false" aria-controls="settings-controls" tabindex="-1"><span>操作</span></button>
             <button type="button" id="settings-tab-team" role="tab" aria-selected="false" aria-controls="settings-team-panel" tabindex="-1"><span>支持战队</span></button>
             <button type="button" id="settings-tab-visuals" role="tab" aria-selected="false" aria-controls="settings-visuals" tabindex="-1"><span>画面</span></button>
+            <button type="button" id="settings-tab-screen" role="tab" aria-selected="false" aria-controls="settings-screen" tabindex="-1"><span>屏幕共享</span></button>
           </nav>
           <div class="settings-content">
             <section id="settings-audio" role="tabpanel" aria-labelledby="settings-tab-audio">
@@ -461,6 +452,60 @@
                 </div>
               </div>
             </section>
+            <section id="settings-screen" role="tabpanel" aria-labelledby="settings-tab-screen" hidden>
+              <div class="settings-group screen-share-status-card" id="screen-share-status-box">
+                <div class="screen-share-status-head">
+                  <strong>共享状态</strong>
+                  <span id="screen-share-status-text">房间空闲，可发起共享</span>
+                </div>
+                <p id="screen-share-meta">默认走 WebRTC P2P 直连，支持共享显示器、应用窗口或浏览器标签页。</p>
+              </div>
+              <div class="settings-group" id="screen-share-password-group">
+                <label class="settings-label" for="screen-share-password">共享权限密码</label>
+                <p id="screen-share-auth-badge" role="status">请输入房主设置的独立共享密码</p>
+                <div class="screen-share-password-row">
+                  <input id="screen-share-password" type="password" maxlength="256" autocomplete="off" placeholder="输入共享权限密码" />
+                  <button type="button" id="screen-share-unlock">验证密码</button>
+                </div>
+              </div>
+              <div class="screen-share-sliders">
+                <div class="settings-group settings-range-setting">
+                  <label class="settings-label" for="screen-share-bandwidth"><span>总带宽上限</span></label>
+                  <output for="screen-share-bandwidth" id="screen-share-bandwidth-value">15.0 Mbps</output>
+                  <input id="screen-share-bandwidth" class="uiverse-range" type="range" min="7.5" max="100" step="0.5" value="15" />
+                </div>
+                <div class="settings-group settings-range-setting">
+                  <label class="settings-label" for="screen-share-bitrate"><span>单路码率上限</span></label>
+                  <output for="screen-share-bitrate" id="screen-share-bitrate-value">2.5 Mbps</output>
+                  <input id="screen-share-bitrate" class="uiverse-range" type="range" min="1.5" max="10" step="0.5" value="2.5" />
+                </div>
+              </div>
+              <div class="screen-share-options-grid">
+                <div class="screen-share-select-field">
+                  <label for="screen-share-preset">采集清晰度</label>
+                  <select id="screen-share-preset">
+                    <option value="1080p30">1080p 30fps（推荐）</option>
+                    <option value="1080p60">1080p 60fps（游戏）</option>
+                    <option value="1440p30">2K 原画 30fps</option>
+                  </select>
+                </div>
+                <div class="screen-share-select-field">
+                  <label for="screen-share-quality">编码策略</label>
+                  <select id="screen-share-quality">
+                    <option value="detail">清晰优先 · VP9/AV1（桌面/文字/看片）</option>
+                    <option value="motion">流畅优先 · H.264 硬件（高动态游戏）</option>
+                  </select>
+                </div>
+              </div>
+              <div class="settings-group screen-share-footer-controls">
+                <label class="screen-share-check"><input id="screen-share-audio" type="checkbox" checked /> 同时共享系统 / 标签页声音（在浏览器弹窗中勾选）</label>
+                <div class="screen-share-actions">
+                  <button type="button" id="screen-share-start">开始共享屏幕</button>
+                  <button type="button" id="screen-share-stop" hidden>停止共享</button>
+                </div>
+                <p id="screen-share-message" role="status"></p>
+              </div>
+            </section>
           </div>
         </div>
         <div class="settings-footer">
@@ -484,7 +529,8 @@
         <form id="room-admin-channel-form" hidden>
           <label for="room-admin-channel">全房直播频道</label>
           <select id="room-admin-channel">
-            <option value="zh">B站主台</option>
+            <option value="zh">B站官流（玩机器解说）</option>
+            <option value="zh-official">B站官流（原声）</option>
             <option value="bili1883358196">B站 CS-advent</option>
             <option value="en">PGL 英语</option>
             <option value="huya">虎牙 DANK1NG</option>
@@ -495,12 +541,13 @@
             <label for="room-admin-custom-type">直播源格式</label>
             <select id="room-admin-custom-type">
               <option value="bili">B站直播间号</option>
+              <option value="huya">虎牙直播间号</option>
               <option value="hls">HLS (.m3u8)</option>
               <option value="flv">FLV (.flv)</option>
               <option value="iframe">HTTPS 网页嵌入 (iframe)</option>
             </select>
             <label for="room-admin-custom-url">直播地址或房间号</label>
-            <input type="text" id="room-admin-custom-url" maxlength="2048" placeholder="输入 B 站房号或 https:// 流地址" autocomplete="off" />
+            <input type="text" id="room-admin-custom-url" maxlength="2048" placeholder="输入虎牙/B站房号或 https:// 流地址" autocomplete="off" />
             <label for="room-admin-custom-label">频道名称（可选）</label>
             <input type="text" id="room-admin-custom-label" maxlength="40" placeholder="例如：好友私人推流" autocomplete="off" />
           </div>
@@ -561,6 +608,7 @@
     <script src="room-chat.js"></script>
     <script src="noise.js"></script>
     <script src="voice.js"></script>
+    <script src="screen-share.js"></script>
     <script src="peers.js"></script>
     <script src="room-client.js"></script>
     <script src="watch-controls.js"></script>

@@ -4,6 +4,7 @@ import {PlayoutClock,serverTime} from './playout-clock.mjs';
 import {BufferBarrier} from './buffer-barrier.mjs';
 
 const mime='video/webm;codecs=vp8,opus';
+const allowedMimes=new Set(['video/webm;codecs=vp8,opus','video/webm;codecs=vp8']);
 const maxUpload=768*1024;
 const maxBatchBytes=768*1024;
 function matches(a,b){
@@ -24,8 +25,9 @@ async function takeUpload(req){
   if(!len)throw Error('empty_upload');
   return Buffer.concat(pieces,len);
 }
-export function createWatchRelay({members,broadcast,reply,body,session,originOK,channelManaged=false}){
+export function createWatchRelay({members,broadcast,reply,body,session,originOK,channelManaged=false,canStart=null,authorizeHost=null}){
   let source=null,downloads=0;
+  const hostRateState={watchBudget:null,watchReads:0};
   function stop(){
     if(!source)return;
     const id=source.id;source=null;
@@ -44,26 +46,30 @@ export function createWatchRelay({members,broadcast,reply,body,session,originOK,
     if(!source)return {active:false,serverNow:now};
     const {window:w,id}=source;
     const barrier=updateBarrier(now);
-    return {active:true,serverNow:now,id,mime,barrier,playout:source.clock.snapshot(now),ready:!!w.init&&!!w.chunks.length,
+    return {active:true,serverNow:now,id,mime:source.mime||mime,barrier,playout:source.clock.snapshot(now),ready:!!w.init&&!!w.chunks.length,
       firstSeq:w.chunks[0]?.seq??-1,lastSeq:w.chunks.at(-1)?.seq??-1,liveMs:w.liveMs,
       anchors:w.chunks.filter(c=>c.key).map(({seq,timeMs})=>({seq,timeMs})),baseEpochMs:w.baseEpochMs};
   }
   async function route(req,res,url){
     sweep();
     const s=session(req);
-    const member=s&&[...members.values()].find(p=>p.user.group===s.group);
-    if(!member)return reply(res,401,{error:'join_room_first'});
     const post=req.method==='POST',key=url.pathname.slice('/api/watch/'.length);
+    const hostOk=Boolean(post&&(key==='start'||key==='upload'||key==='stop')&&authorizeHost&&authorizeHost(req));
+    const member=s&&[...members.values()].find(p=>p.user.group===s.group);
+    if(!member&&!hostOk)return reply(res,401,{error:'join_room_first'});
     if(post&&!originOK(req,true))return reply(res,403,{error:'invalid_origin'});
     if(post&&key!=='upload'&&!/^application\/json\b/i.test(req.headers['content-type']||''))return reply(res,415,{error:'invalid_content_type'});
     if(post&&key==='start'){
-      if(channelManaged)return reply(res,409,{error:'room_channel_managed'});
       const d=await body(req);
-      if(!d||members.get(d.peerId)?.user.group!==s.group)return reply(res,403,{error:'invalid_peer'});
-      if(typeof d.mime!=='string'||d.mime.replace(/[ "\s]/g,'').toLowerCase()!==mime)return reply(res,415,{error:'unsupported_mime'});
+      const bypassManaged=Boolean(canStart&&canStart(req,d?.peerId));
+      if(channelManaged&&!bypassManaged)return reply(res,409,{error:'room_channel_managed'});
+      const isHostStart=hostOk&&d?.peerId==='host';
+      if(!d||(!isHostStart&&members.get(d.peerId)?.user.group!==s?.group))return reply(res,403,{error:'invalid_peer'});
+      const normMime=typeof d.mime==='string'?d.mime.replace(/[ "\s]/g,'').toLowerCase():'';
+      if(!allowedMimes.has(normMime))return reply(res,415,{error:'unsupported_mime'});
       if(source)return reply(res,409,{error:'source_busy'});
       const now=Date.now();
-      source={id:randomUUID(),owner:d.peerId,key:randomBytes(24).toString('base64url'),window:new WebmWindow(),clock:new PlayoutClock(),
+      source={id:randomUUID(),owner:d.peerId,mime:normMime,key:randomBytes(24).toString('base64url'),window:new WebmWindow(),clock:new PlayoutClock(),
         next:0,lastHash:null,lastUpload:now,lastProgress:now,uploading:false,budget:budget(2*maxUpload)};
       source.barrier=new BufferBarrier(source.clock);
       broadcast({type:'watch-status',id:source.id,active:true});
@@ -76,7 +82,7 @@ export function createWatchRelay({members,broadcast,reply,body,session,originOK,
       const d=await body(req);
       if(source!==current||d?.id!==current.id)return reply(res,410,{error:'wrong_epoch'});
       const p=members.get(d.peerId);
-      if(!p||p.user.group!==s.group)return reply(res,403,{error:'invalid_peer'});
+      if(!p||p.user.group!==s?.group)return reply(res,403,{error:'invalid_peer'});
       const {bufferedStart,bufferedEnd,ready,hidden}=d;
       const empty=bufferedStart===null&&bufferedEnd===null;
       if(typeof ready!=='boolean'||typeof hidden!=='boolean'||(!empty&&(!Number.isFinite(bufferedStart)||
@@ -88,7 +94,8 @@ export function createWatchRelay({members,broadcast,reply,body,session,originOK,
       return reply(res,200,status());
     }
     if(post&&(key==='upload'||key==='stop')){
-      if(!matches(req.headers['x-watch-key'],current.key)||members.get(current.owner)?.user.group!==s.group)return reply(res,403,{error:'not_owner'});
+      const ownerOk=current.owner==='host'?hostOk:(members.get(current.owner)?.user.group===s?.group);
+      if(!matches(req.headers['x-watch-key'],current.key)||!ownerOk)return reply(res,403,{error:'not_owner'});
       if(key==='stop'){
         const d=await body(req);
         if(source!==current||d?.id!==current.id)return reply(res,409,{error:'wrong_epoch'});
@@ -142,16 +149,17 @@ export function createWatchRelay({members,broadcast,reply,body,session,originOK,
       nextSeq=seq+parts.length;
     }
     if(!parts.length)return reply(res,404,{error:'not_ready'});
-    s.watchBudget??=budget(4*1024*1024);
-    if(downloads>=32||(s.watchReads??0)>=8||!spend(s.watchBudget,size,2*1024*1024,4*1024*1024))
+    const rateActor=s||hostRateState;
+    rateActor.watchBudget??=budget(4*1024*1024);
+    if(downloads>=32||(rateActor.watchReads??0)>=8||!spend(rateActor.watchBudget,size,2*1024*1024,4*1024*1024))
       return reply(res,429,{error:'read_rate'});
-    downloads++;s.watchReads=(s.watchReads??0)+1;
-    res.once('close',()=>{downloads--;s.watchReads--;});
+    downloads++;rateActor.watchReads=(rateActor.watchReads??0)+1;
+    res.once('close',()=>{downloads--;rateActor.watchReads--;});
     res.setTimeout(5000,()=>res.destroy());
     if(nextSeq!==null)res.setHeader('X-Watch-Next-Seq',String(nextSeq));
     res.writeHead(200,{'content-type':'video/webm','content-length':size,'cache-control':'private, no-store'});
     for(let i=0;i<parts.length-1;i++)res.write(parts[i]);
     res.end(parts.at(-1));
   }
-  return {route,ended,close(){clearInterval(idle);stop();}};
+  return {route,ended,forceStop:stop,close(){clearInterval(idle);stop();}};
 }

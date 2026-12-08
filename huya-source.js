@@ -104,10 +104,39 @@
       close(){ window.removeEventListener('message',message); frame.remove(); }
     };
   }
+  function openBiliServerOrFrame(roomCid, title) {
+    if (embedded && window.createBiliAdvent) {
+      return window.createBiliAdvent({
+        stage,
+        status,
+        announce,
+        confirmSound,
+        volume: () => wantsSound ? matchVolume / 100 : 0,
+        apiUrl: '/api/bili-stream?room=' + encodeURIComponent(roomCid),
+        danmuUrl: null,
+        title,
+        fallback: () => openBiliRoom(roomCid, title)
+      });
+    }
+    return openBiliRoom(roomCid, title);
+  }
   function openCustomStream({type, url, label}) {
     const title = label || '自定义直播源';
     if (type === 'bili' && /^[0-9]{1,12}$/.test(url || '')) {
-      return openBiliRoom(url, title);
+      return openBiliServerOrFrame(url, title);
+    }
+    if (type === 'huya' && /^[a-zA-Z0-9_-]{1,32}$/.test(url || '')) {
+      return window.createHuyaProgramme({
+        stage,
+        status,
+        announce,
+        confirmSound,
+        volume: () => wantsSound ? matchVolume / 100 : 0,
+        apiUrl: '/api/huya-stream?room=' + encodeURIComponent(url),
+        danmuUrl: null,
+        roomId: url,
+        title
+      });
     }
     if (type === 'iframe') {
       let parsed;
@@ -189,7 +218,7 @@
     };
   }
   function chooseChinese(reason='language') {
-    if (provider==='bili1883358196') return;
+    if (provider==='bili1883358196' || provider==='zh-official') return;
     if (provider==='pgl' && new URLSearchParams(location.search).get('roomChannel')==='1') {
       if (reason==='language') return;
       clearTimeout(startup);
@@ -352,6 +381,10 @@
   else if (channel==='bili1883358196') {
     provider=channel;
     bili=window.createBiliAdvent({stage,status,announce,confirmSound,volume:()=>wantsSound ? matchVolume/100 : 0,fallback:openBiliRoom});
+  }
+  else if (channel==='zh-official') {
+    provider=channel;
+    bili=openBiliServerOrFrame('21622811','B站官流 · 原声');
   }
   else if (channel==='huya') {
     provider='huya';

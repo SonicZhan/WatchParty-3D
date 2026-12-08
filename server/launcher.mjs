@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_ICE_SERVERS, ensureCloudflared, startQuickTunnel } from './tunnel.mjs';
+import { DEFAULT_ICE_SERVERS, ensureCloudflared, startNamedTunnel, startQuickTunnel } from './tunnel.mjs';
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(serverDir, '..');
@@ -50,13 +50,44 @@ async function waitForHealth(url, child) {
   return false;
 }
 
+async function promptQuestion(text) {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return (await rl.question(text)).trim();
+  } finally {
+    rl.close();
+  }
+}
+
+function parseHttpsOrigin(raw) {
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' ? parsed.origin : '';
+  } catch {
+    return '';
+  }
+}
+
 async function chooseLaunchMode() {
+  const envToken = process.env.CLOUDFLARED_TOKEN?.trim() || '';
+  if (envToken) {
+    return {
+      mode: '3',
+      customPublicUrl: parseHttpsOrigin(process.env.ROOM_PUBLIC_URL),
+      tunnelToken: envToken,
+    };
+  }
   const preset = process.env.LAUNCH_MODE?.trim();
-  if (preset === '1' || preset === '2') {
-    return { mode: preset, customPublicUrl: process.env.ROOM_PUBLIC_URL?.trim() || '' };
+  if (preset === '1' || preset === '2' || preset === '3') {
+    return {
+      mode: preset,
+      customPublicUrl: parseHttpsOrigin(process.env.ROOM_PUBLIC_URL),
+      tunnelToken: '',
+    };
   }
   if (!process.stdin.isTTY) {
-    return { mode: '2', customPublicUrl: process.env.ROOM_PUBLIC_URL?.trim() || '' };
+    return { mode: '2', customPublicUrl: parseHttpsOrigin(process.env.ROOM_PUBLIC_URL), tunnelToken: '' };
   }
 
   console.log('');
@@ -65,41 +96,46 @@ async function chooseLaunchMode() {
   console.log('====================================================');
   console.log('  请选择本次开房联机方式：');
   console.log('');
-  console.log('  [1] 免费公网穿透开房（推荐 · Cloudflare Tunnel）');
-  console.log('      · 自动下载穿透组件到 runtime 目录（首次约 53 MB）');
-  console.log('      · 自动获得临时 HTTPS 域名，异地朋友可直接开麦，无需公网 IP/域名');
+  console.log('  [1] 免费临时穿透开房（Cloudflare Quick Tunnel）');
+  console.log('      · 免注册自动分配临时 HTTPS 域名（若代理/同 IP 频繁创建可能触发 429 限流）');
   console.log('');
-  console.log('  [2] 公网 IP / 自有域名开房');
-  console.log('      · 适合已有公网 IP + 端口映射，或已配置 HTTPS 反向代理的用户');
+  console.log('  [2] 本机 / 局域网 / 公网 IP / 自有域名或第三方穿透');
+  console.log('      · 支持 SakuraFrp、Caddy、Nginx 或公网 IP 直接开房');
+  console.log('');
+  console.log('  [3] Cloudflare 固定隧道 Token（Zero Trust 免费，稳定无 429）');
+  console.log('      · 输入自有隧道 Token，固定域名不限流、重开域名不变');
   console.log('====================================================');
 
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    let mode = '';
-    while (mode !== '1' && mode !== '2') {
-      const answer = (await rl.question('请输入数字 1 或 2 并按回车 [默认 1]: ')).trim();
-      mode = answer === '' ? '1' : answer;
+  let mode = '';
+  while (mode !== '1' && mode !== '2' && mode !== '3') {
+    const answer = await promptQuestion('请输入数字 1、2 或 3 并按回车 [默认 1]: ');
+    mode = answer === '' ? '1' : answer;
+  }
+  let customPublicUrl = '';
+  let tunnelToken = '';
+  if (mode === '2') {
+    const rawUrl = await promptQuestion('如有 HTTPS 域名请输入（例如 https://watch.example.com，直接用本机/IP 请留空回车）: ');
+    customPublicUrl = parseHttpsOrigin(rawUrl);
+    if (rawUrl && !customPublicUrl) {
+      console.log('  [提示] 非 https:// 地址将忽略并按直接监听模式启动。');
     }
-    let customPublicUrl = '';
-    if (mode === '2') {
-      const rawUrl = (await rl.question('如有 HTTPS 域名请输入（例如 https://watch.example.com，直接用公网 IP 请留空回车）: ')).trim();
-      if (rawUrl) {
-        try {
-          const parsed = new URL(rawUrl);
-          if (parsed.protocol === 'https:') customPublicUrl = parsed.origin;
-          else console.log('  [提示] 非 https:// 地址将忽略并按直接监听模式启动。');
-        } catch {
-          console.log('  [提示] 地址格式无效，将按直接监听模式启动。');
-        }
+  } else if (mode === '3') {
+    while (!tunnelToken) {
+      tunnelToken = await promptQuestion('请粘贴 Cloudflare 固定隧道 Token（回车取消改用模式 2）: ');
+      if (!tunnelToken) {
+        mode = '2';
+        break;
       }
     }
-    return { mode, customPublicUrl };
-  } finally {
-    rl.close();
+    if (mode === '3') {
+      const rawUrl = await promptQuestion('请输入该隧道绑定的 HTTPS 域名（例如 https://watch.example.com，可留空稍后在后台填写）: ');
+      customPublicUrl = parseHttpsOrigin(rawUrl);
+    }
   }
+  return { mode, customPublicUrl, tunnelToken };
 }
 
-const { mode, customPublicUrl } = await chooseLaunchMode();
+let { mode, customPublicUrl, tunnelToken } = await chooseLaunchMode();
 
 let tunnel = null;
 let roomHost = '0.0.0.0';
@@ -108,17 +144,64 @@ let publicOrigin = customPublicUrl;
 if (mode === '1') {
   console.log('');
   const binaryPath = await ensureCloudflared({ runtimeDir });
-  console.log('正在建立 Cloudflare HTTPS 穿透隧道（HTTP/2 国内优化线路）...');
-  tunnel = await startQuickTunnel({
-    binaryPath,
-    localUrl: `http://127.0.0.1:${port}`,
-  });
-  publicOrigin = tunnel.url;
-  roomHost = '127.0.0.1';
-  console.log(`穿透隧道已就绪：${publicOrigin}`);
-} else if (!publicOrigin) {
+  while (mode === '1' && !tunnel) {
+    console.log('正在建立 Cloudflare HTTPS 临时隧道（HTTP/2 国内优化线路）...');
+    try {
+      tunnel = await startQuickTunnel({
+        binaryPath,
+        localUrl: `http://127.0.0.1:${port}`,
+      });
+      publicOrigin = tunnel.url;
+      roomHost = '127.0.0.1';
+      console.log(`穿透隧道已就绪：${publicOrigin}`);
+    } catch (err) {
+      console.error('');
+      console.error(`[穿透失败] ${err.message}`);
+      if (!process.stdin.isTTY) process.exit(1);
+      console.log('');
+      console.log('请选择下一步操作：');
+      console.log('  [R] 等待 5 秒后重试免费临时隧道');
+      console.log('  [T] 改用 Cloudflare 固定隧道 Token');
+      console.log('  [2] 改用本机 / 局域网 / 第三方穿透（SakuraFrp 等）继续启动');
+      console.log('  [Q] 退出');
+      const choice = (await promptQuestion('请输入选项 [R/T/2/Q，默认 2]: ')).toUpperCase() || '2';
+      if (choice === 'Q') process.exit(1);
+      if (choice === 'R') {
+        console.log('等待 5 秒后重试...');
+        await new Promise(r => setTimeout(r, 5000));
+        continue;
+      }
+      if (choice === 'T') {
+        const inputToken = await promptQuestion('请粘贴 Cloudflare 固定隧道 Token: ');
+        if (inputToken) {
+          tunnelToken = inputToken;
+          const rawUrl = await promptQuestion('请输入该隧道绑定的 HTTPS 域名（可留空稍后在后台配置）: ');
+          publicOrigin = parseHttpsOrigin(rawUrl);
+          mode = '3';
+          break;
+        }
+      }
+      mode = '2';
+      publicOrigin = '';
+    }
+  }
+}
+
+if (mode === '3') {
   console.log('');
-  console.log('[注意] 纯 HTTP + 公网 IP 模式下浏览器出于安全限制无法开启麦克风，如需外网开麦请使用模式 [1] 或配置 HTTPS 反代。');
+  const binaryPath = await ensureCloudflared({ runtimeDir });
+  console.log('正在连接 Cloudflare 固定隧道（Token）...');
+  tunnel = await startNamedTunnel({
+    binaryPath,
+    token: tunnelToken,
+  });
+  roomHost = '127.0.0.1';
+  console.log('Cloudflare 固定隧道已连接！');
+}
+
+if (mode === '2' && !publicOrigin) {
+  console.log('');
+  console.log('[提示] 纯 HTTP + 公网 IP 模式下浏览器出于安全限制无法开启麦克风；本机 127.0.0.1 或 HTTPS 反代可正常开麦。');
 }
 
 const roomEnv = {
@@ -161,13 +244,14 @@ if (ready) {
       if (cfg?.id) targetPath = `/r/${cfg.id}/`;
     } catch {}
   }
+  const setupUrl = `http://127.0.0.1:${port}/setup`;
   const localUrl = `http://127.0.0.1:${port}${targetPath}`;
   console.log('');
   console.log('====================================================');
-  if (mode === '1' && tunnel) {
-    console.log(`  朋友邀请地址 (HTTPS 可开麦): ${tunnel.url}${targetPath}`);
-    console.log(`  房主本机管理地址           : ${localUrl}`);
-    console.log('  提示：免费临时域名每次重启都会刷新；跨网/海外连国内朋友建议保持本机 P2P');
+  console.log(`  房主后台管理页面 : ${setupUrl}`);
+  if ((mode === '1' || mode === '3') && tunnel && publicOrigin) {
+    console.log(`  朋友邀请地址 (HTTPS 可开麦): ${publicOrigin}${targetPath}`);
+    console.log(`  房主本机入口               : ${localUrl}`);
   } else if (publicOrigin) {
     console.log(`  公网访问地址 : ${publicOrigin}${targetPath}`);
     console.log(`  本机访问地址 : ${localUrl}`);
@@ -176,9 +260,9 @@ if (ready) {
     for (const ip of lanAddresses()) {
       console.log(`  局域网 / IP  : http://${ip}:${port}${targetPath}`);
     }
-    console.log(`  公网 IP 用户请确保路由器已映射 TCP 端口 ${port}`);
+    console.log(`  公网 IP 用户请确保路由器或内网穿透已映射 TCP 端口 ${port}`);
   }
   console.log('  关闭此窗口即可停止全部服务。');
   console.log('====================================================');
-  openBrowser(targetPath === '/setup' ? localUrl : (publicOrigin ? `${publicOrigin}${targetPath}` : localUrl));
+  openBrowser(targetPath === '/setup' ? setupUrl : (publicOrigin ? `${publicOrigin}${targetPath}` : localUrl));
 }

@@ -13,11 +13,14 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { createWatchRelay } from './watch-relay.mjs';
 import { createProgrammeClockRoute } from './programme-clock.mjs';
 import { resolvePglLive } from './pgl-live.mjs';
-import { createHuyaProgrammeResolver } from './huya-live.mjs';
+import { networkInterfaces } from 'node:os';
+import { createHuyaProgrammeResolver, createHuyaRoomResolver } from './huya-live.mjs';
 import { createRoomAdmin } from './room-admin.mjs';
 import { createHuyaDanmu } from './huya-danmu.mjs';
-import { resolveBiliAdvent, createBiliDanmu } from './bili-advent.mjs';
+import { resolveBiliAdvent, resolveBiliStream, getBiliSessionStatus, saveBiliSession, clearBiliSession, createBiliDanmu } from './bili-advent.mjs';
 import { runSetupServer } from './room-setup.mjs';
+import { createHostConsole } from './host-console.mjs';
+import { createScreenShareController } from './screen-share.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const commentaryPort = Number(process.env.COMMENTARY_PORT || 41733);
@@ -43,6 +46,7 @@ const dataDir = path.resolve(process.env.ROOM_DATA_DIR || path.join(directory, '
 const resolveHuyaProgramme = createHuyaProgrammeResolver(fetch, Date.now, {
   readManualSource: () => readFile(path.join(dataDir, 'huya-live-url'), 'utf8'),
 });
+const resolveHuyaCustomRoom = createHuyaRoomResolver();
 const configFile = path.join(dataDir, 'room.json');
 const rawEnvCapacity = process.env.ROOM_CAPACITY;
 const hasEnvCapacity = rawEnvCapacity !== undefined && rawEnvCapacity !== '';
@@ -91,12 +95,15 @@ async function roomConfig() {
   return JSON.parse(await readFile(configFile, 'utf8'));
 }
 const config = await roomConfig();
+const startedAt = Date.now();
 if (!hasEnvCapacity && Number.isInteger(config.capacity) && config.capacity >= 1 && config.capacity <= 50) {
   capacity = config.capacity;
 }
-if (!publicOrigin && typeof config.publicOrigin === 'string' && config.publicOrigin.startsWith('https://')) {
-  publicOrigin = config.publicOrigin;
+let persistedPublicOrigin = (typeof config.publicOrigin === 'string' && config.publicOrigin.startsWith('https://')) ? config.publicOrigin : null;
+if (!publicOrigin && persistedPublicOrigin) {
+  publicOrigin = persistedPublicOrigin;
 }
+let hideIpOption = config.hideIpOption === true;
 const roomPath = '/r/' + config.id + '/';
 const showFile = path.join(dataDir, 'show.json');
 const defaultShow = {showName:'电竞赛事直播', showNumber:'001'};
@@ -133,7 +140,7 @@ if (process.argv.includes('--show-login')) {
 const iceServers = JSON.parse(process.env.ROOM_ICE_SERVERS || '[]');
 if (!Array.isArray(iceServers) || iceServers.some(s => !s || ![s.urls].flat().every(u=>typeof u==='string' && /^(stun|turn|turns):/.test(u)))) throw Error('Invalid ROOM_ICE_SERVERS');
 const files = new Set(['index.html','room.css','room-ui.css','avatar.js','auditorium.js','lounge.js','programme-clock.js',
-  'watch-sync.js','watch-controls.js','huya-source.html','huya-source.js','huya-programme.js','huya-danmu.js','bili-programme.js','bili-commentary.js','bili-advent.js',
+  'watch-sync.js','watch-controls.js','screen-share.js','huya-source.html','huya-source.js','huya-programme.js','huya-danmu.js','bili-programme.js','bili-commentary.js','bili-advent.js',
   'vendor/hls-1.6.13.min.js','vendor/HLS-LICENSE.txt','vendor/flv-1.6.2.min.js','vendor/FLV-LICENSE.txt','pgl-playlist.js','settings.js','pings.js','assets/audio/codex-complete.wav',
   'anime-ui.js','vendor/anime-waapi-4.5.0.js','vendor/ANIMEJS-LICENSE.md','vendor/uiverse/README.md','vendor/uiverse/LICENSE',
   ...['paper.webp','title.png','headset.png','match.png','members.png','controls.png','team.png','audio.png','done.png'].map(name=>'vendor/ticket/'+name),
@@ -175,16 +182,27 @@ const rememberName='cinema_remember_'+config.id;
 const rememberSeconds=180*86400;
 let rememberKey=createHmac('sha256',Buffer.from(config.hash,'hex')).update('cinema/remember/v1/'+config.id).digest();
 const signRemember=payload=>createHmac('sha256',rememberKey).update(payload).digest();
-async function updateRoomPassword(newPassword) {
-  const salt=randomBytes(16).toString('hex');
-  const hash=(await derive(newPassword,salt,32)).toString('hex');
-  const next={version:config.version||1,id:config.id,salt,hash};
+async function saveRoomConfig() {
+  const next={
+    version:config.version||1,
+    id:config.id,
+    salt:config.salt,
+    hash:config.hash,
+    capacity,
+    ...(persistedPublicOrigin?{publicOrigin:persistedPublicOrigin}:{}),
+    ...(hideIpOption?{hideIpOption:true}:{})
+  };
   const temp=configFile+'.'+randomUUID()+'.tmp';
   await writeFile(temp,JSON.stringify(next),{flag:'wx',mode:0o600});
   await rename(temp,configFile);
+}
+async function updateRoomPassword(newPassword) {
+  const salt=randomBytes(16).toString('hex');
+  const hash=(await derive(newPassword,salt,32)).toString('hex');
   config.salt=salt;
   config.hash=hash;
   delete config.ownerPassword;
+  await saveRoomConfig();
   rememberKey=createHmac('sha256',Buffer.from(hash,'hex')).update('cinema/remember/v1/'+config.id).digest();
 }
 function issueRemember(name,now) {
@@ -217,6 +235,7 @@ function detach(p) {
   }
   programmeClock.leave(p.id);
   watch.ended(p.id);
+  screenShare.handleMemberLeave(p.id);
   p.pcmTargets.clear();
   for(const other of members.values()) other.pcmTargets.delete(p.id);
   if(p.seat!==null && occupied.get(p.seat)===p.id) occupied.delete(p.seat);
@@ -294,7 +313,72 @@ const admin=await createRoomAdmin({
   setCapacity(next){capacity=next;},
   updateRoomPassword
 });
-const watch=createWatchRelay({members,broadcast,reply,body,session,originOK,channelManaged:admin.managed});
+async function updateShowConfig(nextShow) {
+  const temp=showFile+'.'+randomUUID()+'.tmp';
+  await writeFile(temp,JSON.stringify(nextShow),{flag:'wx',mode:0o600});
+  await rename(temp,showFile);
+  return currentShow();
+}
+function kickAllMembers() {
+  const targets=[...members.values()];
+  for(const target of targets) {
+    detach(target);
+    target.ws.close(4002,'Kicked by host');
+  }
+  return targets.length;
+}
+function lanAddresses() {
+  const result=[];
+  for(const entries of Object.values(networkInterfaces())) {
+    for(const info of entries||[]) {
+      if(info.family==='IPv4' && !info.internal) result.push(info.address);
+    }
+  }
+  return result;
+}
+let watch;
+const screenShare=await createScreenShareController({
+  dataDir,members,session,originOK,body,reply,broadcast,
+  sendToMember:(target,event)=>send(target,event),
+  getPublicOrigin:()=>publicOrigin,
+  getIceServersFor:id=>iceFor(id),
+  stopWatchRelay:()=>watch?.forceStop?.()
+});
+const hostConsole=await createHostConsole({
+  dataDir,roomId:config.id,host,port,startedAt,admin,originOK,body,reply,
+  listMembers:listAdminMembers,kickMember,kickAllMembers,muteMember,muteAll,
+  getAnnouncement:()=>announcement,setAnnouncement,
+  getCapacity:()=>capacity,
+  async setCapacity(next){capacity=next; await saveRoomConfig();},
+  getPublicOrigin:()=>publicOrigin,
+  getPersistedPublicOrigin:()=>persistedPublicOrigin,
+  async setPublicOrigin(nextOrigin){
+    persistedPublicOrigin=nextOrigin||null;
+    if(nextOrigin) publicOrigin=nextOrigin;
+    else if(process.env.ROOM_PUBLIC_URL) publicOrigin=new URL(process.env.ROOM_PUBLIC_URL).origin;
+    else publicOrigin=null;
+    await saveRoomConfig();
+  },
+  updateRoomPassword,
+  getShow:currentShow,
+  updateShow:updateShowConfig,
+  getChatCount:()=>chatHistory.length,
+  clearChatHistory:()=>{chatHistory.length=0;},
+  getIceServers:()=>iceServers,
+  getLanUrls:lanAddresses,
+  getHideIpOption:()=>hideIpOption,
+  async setHideIpOption(next){hideIpOption=Boolean(next); await saveRoomConfig();},
+  getBiliAuthStatus:()=>getBiliSessionStatus(dataDir),
+  saveBiliAuth:(sessdata,meta)=>saveBiliSession(dataDir,sessdata,meta),
+  clearBiliAuth:()=>clearBiliSession(dataDir),
+  screenShare
+});
+watch=createWatchRelay({
+  members,broadcast,reply,body,session,originOK,
+  channelManaged:admin.managed,
+  canStart:(req,peerId)=>screenShare.canStartRelay(req,peerId),
+  authorizeHost:req=>hostConsole.isAuthorized(req)
+});
 const programmeClock=createProgrammeClockRoute({members,session,body,reply,originOK});
 const huyaDanmu=createHuyaDanmu();
 const biliDanmu=createBiliDanmu();
@@ -311,10 +395,28 @@ const server = http.createServer(async(req,res)=>{
       if(req.method!=='GET') return reply(res,405,{error:'method_not_allowed'});
       return reply(res,200,await resolveHuyaProgramme({fresh:url.searchParams.get('fresh')==='1'}));
     }
+    if(route==='/api/huya-stream'){
+      if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
+      if(!session(req))return reply(res,401,{error:'login_required'});
+      const roomId=String(url.searchParams.get('room')||'').trim();
+      if(!/^[a-zA-Z0-9_-]{1,32}$/.test(roomId))return reply(res,400,{error:'invalid_room'});
+      const allowed=admin.channel==='custom' && admin.customStream?.type==='huya' && admin.customStream.url===roomId;
+      if(!allowed)return reply(res,403,{error:'room_not_allowed'});
+      return reply(res,200,await resolveHuyaCustomRoom(roomId,{fresh:url.searchParams.get('fresh')==='1'}));
+    }
     if(route==='/api/bili-advent'){
       if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
       if(!session(req))return reply(res,401,{error:'login_required'});
       return reply(res,200,await resolveBiliAdvent({dataDir}));
+    }
+    if(route==='/api/bili-stream'){
+      if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
+      if(!session(req))return reply(res,401,{error:'login_required'});
+      const roomId=String(url.searchParams.get('room')||'').trim();
+      const allowed=roomId==='1883358196' || roomId==='21622811' ||
+        (admin.channel==='custom' && admin.customStream?.type==='bili' && admin.customStream.url===roomId);
+      if(!allowed)return reply(res,403,{error:'room_not_allowed'});
+      return reply(res,200,await resolveBiliStream({roomId,dataDir}));
     }
     if(route==='/api/bili-advent-danmu'){
       if(req.method!=='GET')return reply(res,405,{error:'method_not_allowed'});
@@ -354,10 +456,13 @@ const server = http.createServer(async(req,res)=>{
       return;
     }
     if(route.startsWith('/api/watch/'))return await watch.route(req,res,url);
+    if(route.startsWith('/api/screen-share/'))return await screenShare.route(req,res,route);
     if(route.startsWith('/api/admin/'))return await admin.route(req,res,route);
+    if(route.startsWith('/api/host/'))return await hostConsole.route(req,res,route);
+    if(req.method==='GET' && route==='/api/setup/status') return reply(res,200,{ok:true,needsSetup:false,mode:'room',roomId:config.id});
     if(req.method==='GET' && route==='/api/health') return reply(res,200,{ok:true,mode:'room'});
     if(req.method==='GET' && route==='/api/room') return reply(res,200,{roomId:config.id,capacity,count:members.size,channel:admin.channel,
-      customStream:admin.customStream,authenticated:!!session(req),rememberedName:remembered(req),publicUrl:publicOrigin?publicOrigin+roomPath:null});
+      customStream:admin.customStream,hideIpOption,screenShare:screenShare.publicConfig(),authenticated:!!session(req),rememberedName:remembered(req),publicUrl:publicOrigin?publicOrigin+roomPath:null});
     if(req.method==='POST' && route==='/api/forget-login') {
       if(!originOK(req,true)) return reply(res,403,{error:'invalid_origin'});
       res.setHeader('Set-Cookie',cookie(req,'',0,true));
@@ -418,7 +523,13 @@ const server = http.createServer(async(req,res)=>{
       return reply(res,200,{ok:true,roomId:config.id,name,hideIP});
     }
     if(req.method!=='GET' && req.method!=='HEAD') return reply(res,405,{error:'method_not_allowed'});
-    if(route===roomPath.slice(0,-1) || route==='/setup') {res.writeHead(302,{Location:roomPath});return res.end();}
+    if(route==='/setup' || route==='/setup/') {
+      const setupLocal=path.join(root,'setup.html');
+      const setupHtml=await readFile(setupLocal);
+      res.writeHead(200,{'content-type':'text/html; charset=utf-8','content-length':setupHtml.length,'cache-control':'no-store'});
+      return req.method==='HEAD' ? res.end() : res.end(setupHtml);
+    }
+    if(route===roomPath.slice(0,-1)) {res.writeHead(302,{Location:roomPath});return res.end();}
     const name=route.startsWith(roomPath)?route.slice(roomPath.length):route.slice(1);
     const file=name||'index.html';
     if(!files.has(file) && file!=='assets/cinema/semibot.bin' &&
@@ -462,12 +573,43 @@ function iceFor(id) {
   const credential=createHmac('sha1',turnSecret).update(username).digest('base64');
   return [...iceServers,{urls:turnUrls,username,credential}];
 }
-const wss=new WebSocketServer({noServer:true,maxPayload:32768,perMessageDeflate:false});
+const wss=new WebSocketServer({noServer:true,maxPayload:65536,perMessageDeflate:false});
+const hostScreenWss=new WebSocketServer({noServer:true,maxPayload:65536,perMessageDeflate:false});
+hostScreenWss.on('connection',ws=>{
+  let credits=300,last=Date.now();
+  ws.on('error',()=>ws.terminate());
+  ws.on('message',(raw,isBinary)=>{
+    if(isBinary)return;
+    const now=Date.now();
+    credits=Math.min(300,credits+(now-last)*0.25)-1;last=now;
+    if(credits<0)return ws.close(1008,'Rate limit');
+    let m;try{m=JSON.parse(raw.toString());}catch{return ws.close(1007,'Invalid JSON');}
+    if(!m||typeof m!=='object')return;
+    if(m.type==='host-screen-start'){
+      const started=screenShare.startShare({
+        sharerId:'host',sharerName:'房主',isHost:true,
+        maxBandwidthMbps:m.maxBandwidthMbps,maxBitrateMbps:m.maxBitrateMbps,hostWs:ws
+      });
+      if(ws.readyState===WebSocket.OPEN){
+        ws.send(JSON.stringify({type:'host-screen-started',...started}));
+      }
+    }else if(m.type==='host-screen-stop'){
+      screenShare.stopShare('stopped_by_host');
+    }else if(m.type==='screen-signal'){
+      screenShare.routeSignal({fromId:'host',message:m});
+    }
+  });
+  ws.once('close',()=>screenShare.detachHostSocket(ws));
+});
 server.on('upgrade',(req,socket,head)=>{
-  const user=session(req);
   const deny=(code,reason)=>socket.end('HTTP/1.1 '+code+' '+reason+'\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-  if(req.url!=='/ws') return deny(404,'Not Found');
   if(!hostOK(req)||!originOK(req,true)) return deny(403,'Forbidden');
+  if(req.url==='/ws-host-screen'){
+    if(!hostConsole.isAuthorized(req)) return deny(403,'Forbidden');
+    return hostScreenWss.handleUpgrade(req,socket,head,ws=>hostScreenWss.emit('connection',ws));
+  }
+  const user=session(req);
+  if(req.url!=='/ws') return deny(404,'Not Found');
   if(!user) return deny(401,'Unauthorized');
   if(members.size>=capacity) return deny(503,'Room Full');
   let show;
@@ -633,14 +775,15 @@ wss.on('connection',(ws,user,show)=>{
     date:ticketDate.format(now),issuedAt:now.toISOString(),showName:show.showName,showNumber:show.showNumber};
   const p={id:randomUUID(),name:user.name,user,ws,team:user.team,avatarColor:user.avatarColor,gear:user.gear,ticket,seat:canSit?seat.label:null,
     state,micOpen:null,adminMuted:false,alive:true,propDesign:{team:user.team,art:''},designBudget:newBucket(4),
-    pcmTargets:new Map(),pcmBudget:newBucket(64),markBudget:newBucket(markBurst),chatBudget:newBucket(4)};
+    pcmTargets:new Map(),pcmBudget:newBucket(64),markBudget:newBucket(markBurst),chatBudget:newBucket(4),screenSignalBudget:newBucket(400)};
   if(canSit) occupied.set(p.seat,p.id);
   members.set(p.id,p);
   const expiry=setTimeout(()=>endSession(p),Math.max(0,user.until-Date.now()));
   expiry.unref();
   send(p,{type:'welcome',selfId:p.id,roomId:config.id,channel:admin.channel,customStream:admin.customStream,announcement,ticket,peers:[...members.values()].map(brief),
-    iceServers:iceFor(p.id),marks:markSnapshot(performance.now()),chat:chatHistory});
+    iceServers:iceFor(p.id),marks:markSnapshot(performance.now()),chat:chatHistory,screenShare:screenShare.publicState()});
   broadcast({type:'peer-join',peer:brief(p)},p);
+  screenShare.handleMemberJoin(p);
   ws.on('error',()=>ws.terminate());
   ws.on('pong',()=>{p.alive=true;});
   let credits=100,last=Date.now(),nextState=0;
@@ -648,12 +791,20 @@ wss.on('connection',(ws,user,show)=>{
     if(!members.has(p.id))return;
     if(user.until<=Date.now())return endSession(p);
     if(isBinary) return relayAudio(p,raw);
+    let m;try{m=JSON.parse(raw.toString());}catch{return ws.close(1007,'Invalid JSON');}
+    if(!m||typeof m!=='object') return;
+    if(m.type==='screen-signal'){
+      const rate=screenShare.isActiveSharer(p.id)?120:20;
+      if(!take(p.screenSignalBudget,rate,400,performance.now()))return;
+      screenShare.routeSignal({fromId:p.id,message:m});
+      return;
+    }
     const now=Date.now();
     credits=Math.min(100,credits+(now-last)*.05)-1;last=now;
     if(credits<0) return ws.close(1008,'Rate limit');
-    let m;try{m=JSON.parse(raw.toString());}catch{return ws.close(1007,'Invalid JSON');}
-    if(!m||typeof m!=='object') return;
-    if(m.type==='chat'){
+    if(m.type==='screen-share-stop'){
+      if(screenShare.isActiveSharer(p.id)) screenShare.stopShare('stopped_by_sharer');
+    }else if(m.type==='chat'){
       if(typeof m.text!=='string')return;
       if(!take(p.chatBudget,0.5,4,performance.now()))return send(p,{type:'chat-rejected',reason:'发送太频繁，请稍等'});
       const text=m.text.normalize('NFKC').replace(/[\p{Cc}\p{Cf}]/gu,' ').trim();

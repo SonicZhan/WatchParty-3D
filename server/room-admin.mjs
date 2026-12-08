@@ -2,8 +2,8 @@ import {createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {readFile,rename,unlink,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
-const channels=new Set(['zh','en','huya','bili1883358196','custom']);
-const customTypes=new Set(['bili','hls','flv','iframe']);
+const channels=new Set(['zh','zh-official','en','huya','bili1883358196','custom']);
+const customTypes=new Set(['bili','huya','hls','flv','iframe']);
 const grantMs=10*60_000;
 const persistSeconds=180*86400;
 
@@ -40,6 +40,26 @@ export function validateCustomStream(input) {
     if(!roomId)return null;
     return {type:'bili',url:roomId,label};
   }
+  if(type==='huya') {
+    let roomId='';
+    if(/^[a-zA-Z0-9_-]{1,32}$/.test(rawUrl)) roomId=rawUrl;
+    else {
+      try {
+        const parsed=new URL(rawUrl);
+        if(parsed.protocol==='https:') {
+          if(['www.huya.com','huya.com','m.huya.com'].includes(parsed.hostname)) {
+            const match=parsed.pathname.match(/^\/([a-zA-Z0-9_-]{1,32})(?:\/|$)/);
+            if(match) roomId=match[1];
+          } else if(parsed.hostname==='liveshare.huya.com') {
+            const match=parsed.pathname.match(/^\/iframe\/([a-zA-Z0-9_-]{1,32})(?:\/|$)/);
+            if(match) roomId=match[1];
+          }
+        }
+      } catch {return null;}
+    }
+    if(!roomId)return null;
+    return {type:'huya',url:roomId,label};
+  }
   let parsed;
   try {parsed=new URL(rawUrl);} catch {return null;}
   const isLocalHttp=parsed.protocol==='http:' && (parsed.hostname==='127.0.0.1' || parsed.hostname==='localhost');
@@ -68,17 +88,42 @@ export async function createRoomAdmin({
       customStream=validateCustomStream(parsed.customStream);
     }
   }
-  const secret=(process.env.ROOM_ADMIN_PASSWORD || null) ?? (await optionalFile(path.join(dataDir,'admin-password')))?.replace(/[\r\n]+$/u,'');
+  let secret=(process.env.ROOM_ADMIN_PASSWORD || null) ?? (await optionalFile(path.join(dataDir,'admin-password')))?.replace(/[\r\n]+$/u,'');
   const key=randomBytes(32);
   const digest=value=>createHmac('sha256',key).update(value).digest();
-  const expected=secret ? digest(secret) : null;
+  let expected=secret ? digest(secret) : null;
   // Deterministic HMAC key bound to current admin password + roomId: survives server restarts
   // and automatically revokes all persistent admin cookies if admin password rotates.
-  const persistKey=secret ? createHmac('sha256',Buffer.from(secret,'utf8')).update('cinema/admin-persist/v1/'+roomId).digest() : null;
+  let persistKey=secret ? createHmac('sha256',Buffer.from(secret,'utf8')).update('cinema/admin-persist/v1/'+roomId).digest() : null;
   const adminCookieName='cinema_admin_'+(roomId || 'room');
   const signPersist=payload=>createHmac('sha256',persistKey).update(payload).digest();
   let total={count:0,until:0};
   let writes=Promise.resolve();
+
+  function setSecret(nextSecret) {
+    secret=nextSecret || null;
+    expected=secret ? digest(secret) : null;
+    persistKey=secret ? createHmac('sha256',Buffer.from(secret,'utf8')).update('cinema/admin-persist/v1/'+roomId).digest() : null;
+  }
+  function verifyPassword(candidate) {
+    return Boolean(expected && typeof candidate==='string' && timingSafeEqual(expected,digest(candidate)));
+  }
+  async function updateAdminPassword(nextSecret) {
+    if(typeof nextSecret!=='string' || nextSecret.length<6 || Buffer.byteLength(nextSecret)>256) {
+      throw Error('invalid_admin_password');
+    }
+    const adminFile=path.join(dataDir,'admin-password');
+    const temp=adminFile+'.'+randomUUID()+'.tmp';
+    try {
+      await writeFile(temp,nextSecret+'\n',{flag:'wx',mode:0o600});
+      await rename(temp,adminFile);
+    } catch(err) {
+      await unlink(temp).catch(()=>{});
+      throw err;
+    }
+    setSecret(nextSecret);
+    return true;
+  }
 
   function issueAdminCookie(req,voiceKey,now) {
     const payload=Buffer.from(JSON.stringify([voiceKey,now+persistSeconds*1000,randomUUID()])).toString('base64url');
@@ -119,12 +164,20 @@ export async function createRoomAdmin({
     };
   }
 
-  async function commit(req,user,nextChannel,nextCustom) {
-    if(session(req)!==user || !isAdmin(req,user))return 403;
-    const resolvedCustom=nextChannel==='custom' ? nextCustom : (nextCustom ?? customStream);
+  async function writeChannel(nextChannel,nextCustom) {
+    if(!channels.has(nextChannel)) throw Error('invalid_channel');
+    let resolvedCustom=null;
+    if(nextChannel==='custom') {
+      resolvedCustom=validateCustomStream(nextCustom);
+      if(!resolvedCustom) throw Error('invalid_custom_stream');
+    } else if(nextCustom!==undefined) {
+      resolvedCustom=nextCustom;
+    } else {
+      resolvedCustom=customStream;
+    }
     const sameChannel=nextChannel===channel;
     const sameCustom=JSON.stringify(resolvedCustom)===JSON.stringify(customStream);
-    if(sameChannel && sameCustom)return 200;
+    if(sameChannel && sameCustom) return {ok:true,channel,customStream};
     const payload=resolvedCustom ? {channel:nextChannel,customStream:resolvedCustom} : {channel:nextChannel};
     const temp=filename+'.'+randomUUID()+'.tmp';
     try {
@@ -132,12 +185,24 @@ export async function createRoomAdmin({
       await rename(temp,filename);
     } catch {
       await unlink(temp).catch(()=>{});
-      return 503;
+      return null;
     }
     channel=nextChannel;
     customStream=resolvedCustom;
     broadcast({type:'channel',channel,customStream});
-    return 200;
+    return {ok:true,channel,customStream};
+  }
+  async function commit(req,user,nextChannel,nextCustom) {
+    if(session(req)!==user || !isAdmin(req,user))return 403;
+    const res=await writeChannel(nextChannel,nextCustom);
+    return res ? 200 : 503;
+  }
+  async function setChannelDirect(nextChannel,nextCustom) {
+    const job=writes.then(()=>writeChannel(nextChannel,nextCustom));
+    writes=job.catch(()=>{});
+    const res=await job;
+    if(!res) throw Error('channel_save_failed');
+    return res;
   }
 
   const adminRoutes=new Set([
@@ -247,6 +312,10 @@ export async function createRoomAdmin({
   return {
     route,
     managed:Boolean(expected),
+    verifyPassword,
+    updateAdminPassword,
+    setChannelDirect,
+    getPersistKey:()=>persistKey,
     get channel(){return channel;},
     get customStream(){return customStream;}
   };

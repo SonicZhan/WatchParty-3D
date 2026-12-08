@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {createHuyaProgrammeResolver as createResolver} from './huya-live.mjs';
+import {createHuyaProgrammeResolver as createResolver, createHuyaRoomResolver} from './huya-live.mjs';
 const createHuyaProgrammeResolver = (fetchPage, now) => createResolver(
   (url, options) => url === 'https://www.huya.com/10188' ? Promise.resolve(new Response('')) : fetchPage(url, options), now);
 
@@ -229,4 +229,68 @@ test('each entry signs a fresh public FLV URL, including concurrent cache hits',
   const restrictedResolver=createResolver(async url=>url==='https://www.huya.com/10188'
     ? new Response(page({state:'ON',isOn:true,isPayRoom:1})) : Response.json(liveProfile(flvUrl())),()=>now);
   assert.equal((await restrictedResolver({fresh:true})).sources[0].url,flvUrl().replace('http:','https:'));
+});
+
+test('createHuyaRoomResolver resolves numeric and vanity Huya rooms anonymously and enforces boundaries', async () => {
+  const expiry = Math.floor((now + 120000) / 1000).toString(16);
+  const fm = Buffer.from('roomkey_$0_$1_$2_$3').toString('base64');
+  const streamName = '660000-660000-customstream-imgplus';
+  const line = {
+    sFlvUrl: 'http://tx.flv.huya.com/huyalive',
+    sStreamName: streamName,
+    sFlvUrlSuffix: 'flv',
+    sFlvAntiCode: `fm=${encodeURIComponent(fm)}&wsTime=${expiry}&ctype=huya_live&fs=bgct`,
+  };
+  const customPage = (room, item = line) =>
+    `var TT_ROOM_DATA = ${JSON.stringify(room)};\nvar hyPlayerConfig = {stream: ${JSON.stringify({data: [{gameLiveInfo: {uid: 8888, liveId: 'live888'}, gameStreamInfoList: [item]}]})} };`;
+  const hls = 'https://hs.hls.huya.com/huyalive/custom.m3u8?ratio=0';
+  const customProfile = {
+    data: {
+      realLiveStatus: 'ON',
+      liveData: {uid: 8888, profileRoom: '660000', liveId: 'live888'},
+      stream: {hls: {multiLine: [{url: hls}]}},
+    },
+  };
+
+  let calls = 0;
+  const resolveRoom = createHuyaRoomResolver(async url => {
+    calls++;
+    if (url === 'https://www.huya.com/660000') {
+      return new Response(customPage({state: 'ON', isOn: true, isPayRoom: 0, profileRoom: 660000}));
+    }
+    if (url === 'https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=660000') {
+      return Response.json(customProfile);
+    }
+    if (url === 'https://www.huya.com/lpl') {
+      return new Response(customPage({state: 'ON', isOn: true, isPayRoom: 0, profileRoom: 660000}));
+    }
+    if (url === 'https://www.huya.com/offline123') {
+      return new Response(customPage({state: 'OFF', isOn: false}));
+    }
+    if (url === 'https://www.huya.com/vip999') {
+      return new Response(customPage({state: 'ON', isOn: true, isPayRoom: 1}));
+    }
+    return new Response(null, {status: 404});
+  }, () => now);
+
+  const numeric = await resolveRoom('660000');
+  assert.equal(numeric.state, 'live');
+  assert.equal(numeric.id, 'live888');
+  assert.equal(numeric.sources.length, 2);
+  assert.equal(new URL(numeric.sources[0].url).hostname, 'tx.flv.huya.com');
+  assert.equal(numeric.sources[1].url, hls);
+
+  // Cached hit avoids upstream calls
+  await resolveRoom('660000');
+  assert.equal(calls, 2);
+
+  // Vanity slug room resolves TT_ROOM_DATA + profileRoom
+  const vanity = await resolveRoom('lpl');
+  assert.equal(vanity.state, 'live');
+  assert.equal(new URL(vanity.sources[0].url).pathname, `/huyalive/${streamName}.flv`);
+
+  // Offline, restricted, and invalid IDs
+  assert.equal((await resolveRoom('offline123')).state, 'offline');
+  assert.equal((await resolveRoom('vip999')).state, 'restricted');
+  assert.equal((await resolveRoom('../bad')).state, 'unknown');
 });

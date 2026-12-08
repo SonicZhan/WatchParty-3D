@@ -290,4 +290,177 @@ export function createHuyaProgrammeResolver(fetchPage = fetch, now = Date.now, {
   };
 }
 
+const VALID_HUYA_ROOM_ID = /^[a-zA-Z0-9_-]{1,32}$/;
+
+function extractPageSigningLines(streamInfoList, now, streamPattern = /^[a-zA-Z0-9_-]{1,128}$/) {
+  if (!Array.isArray(streamInfoList)) return [];
+  return streamInfoList.flatMap(line => {
+    if (restricted(line) || typeof line?.sFlvAntiCode !== 'string' ||
+        typeof line?.sStreamName !== 'string' || line.sFlvUrlSuffix !== 'flv') return [];
+    const base = httpsPortal(line.sFlvUrl);
+    if (!base || !/^[a-z0-9-]+\.flv\.huya\.com$/.test(base.hostname) ||
+        !['/src', '/huyalive'].includes(base.pathname) || base.search || base.hash ||
+        !streamPattern.test(line.sStreamName)) return [];
+    const params = new URLSearchParams(line.sFlvAntiCode.replaceAll('&amp;', '&'));
+    const wsTime = params.get('wsTime'), fm = params.get('fm'), ctype = params.get('ctype') || 'huya_live';
+    if (!wsTime || !fm || !/^[\w-]+$/.test(ctype)) return [];
+    const url = new URL(`${base.href}/${line.sStreamName}.flv`);
+    url.searchParams.set('wsTime', wsTime);
+    const expiresAt = expiryOf(url, now);
+    const prefix = Buffer.from(fm, 'base64').toString().split('_')[0];
+    if (!expiresAt || !prefix || prefix.length > 256) return [];
+    return [{base: url.origin + url.pathname, wsTime, expiresAt, prefix, ctype, fs: params.get('fs') || ''}];
+  });
+}
+
+function liveGenericFlvSources(profile, now) {
+  const flv = profile?.stream?.flv;
+  if (!Array.isArray(flv?.multiLine) || restricted(flv)) return [];
+  const rates = publicRates(flv.rateArray);
+  if (flv.rateArray?.length && !rates.length) return [];
+  const sources = new Map();
+  for (const line of flv.multiLine) {
+    const raw = line?.url;
+    if (restricted(line) || typeof raw !== 'string' || raw.length > 4096 || /[\s\\]/.test(raw)) continue;
+    const url = httpsPortal(raw);
+    if (!url || url.hash || !/^[a-z0-9-]+\.flv\.huya\.com$/.test(url.hostname) ||
+        !/^\/(?:src|huyalive)\/[a-zA-Z0-9_-]{1,128}\.flv$/.test(url.pathname)) continue;
+    const expiresAt = expiryOf(url, now), secrets = url.searchParams.getAll('wsSecret');
+    if (expiresAt === null || secrets.length > 1 || (secrets.length && (!secrets[0] || !expiresAt))) continue;
+    const bitrate = sourceRatio(url, flv.rateArray, rates);
+    if (bitrate === null) continue;
+    sources.set(url.href, {url: url.href, format: 'flv', height: 0, bitrate, ...(expiresAt ? {expiresAt} : {})});
+  }
+  return [...sources.values()];
+}
+
+async function signedCustomPageSources(fetchPage, roomId, now) {
+  const response = await fetchPage(`https://www.huya.com/${encodeURIComponent(roomId)}`, {
+    redirect: 'error',
+    headers: {'user-agent': 'Mozilla/5.0'},
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    if (response.status === 401 || response.status === 403) {
+      throw Object.assign(new Error('Huya request restricted'), {status: response.status});
+    }
+    return {state: 'unknown', signedPage: [], profileRoom: null, liveId: ''};
+  }
+  const html = await response.text();
+  const roomMatch = html.match(/var\s+TT_ROOM_DATA\s*=\s*(\{[^\n]+?\})\s*;/);
+  const streamMatch = html.match(/stream:\s*(\{.+?\})\s*}\s*;/s);
+  const room = roomMatch ? JSON.parse(roomMatch[1]) : null;
+  const profileRoom = /^\d{1,12}$/.test(String(room?.profileRoom ?? '')) ? String(room.profileRoom) : null;
+  if (restricted(room)) return {state: 'restricted', signedPage: [], profileRoom, liveId: ''};
+  if (room?.state === 'OFF') return {state: 'offline', signedPage: [], profileRoom, liveId: ''};
+  const stream = streamMatch ? JSON.parse(streamMatch[1]) : null;
+  const entry = stream?.data?.[0];
+  if (restricted(entry?.gameLiveInfo)) return {state: 'restricted', signedPage: [], profileRoom, liveId: ''};
+  const liveId = String(entry?.gameLiveInfo?.liveId || '');
+  const isLive = room ? (room.state === 'ON' && Boolean(room.isOn)) : Boolean(entry?.gameStreamInfoList?.length);
+  if (!isLive) {
+    return {state: room?.state === 'REPLAY' ? 'replay' : 'unknown', signedPage: [], profileRoom, liveId};
+  }
+  const signedPage = extractPageSigningLines(entry?.gameStreamInfoList, now);
+  return {state: 'live', signedPage, profileRoom, liveId};
+}
+
+async function getHuyaRoom(fetchPage, roomId, now) {
+  let pageInfo = null;
+  let pageError = null;
+  try {
+    pageInfo = await signedCustomPageSources(fetchPage, roomId, now());
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) throw error;
+    pageError = error;
+  }
+  if (pageInfo?.state === 'restricted') return result('restricted', now());
+  const numericId = /^\d{1,12}$/.test(roomId) ? roomId : pageInfo?.profileRoom;
+  let profile = null;
+  if (numericId) {
+    try {
+      profile = (await readJson(fetchPage, `https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=${numericId}`))?.data;
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) throw error;
+      if (!pageInfo && pageError) throw error;
+    }
+  }
+  const receivedAt = now();
+  const live = profile?.liveData;
+  const profileState = profile?.realLiveStatus ?? profile?.liveStatus;
+  if ([profile, live, profile?.roomPay, profile?.stream].some(restricted)) {
+    return result('restricted', receivedAt);
+  }
+  if (profileState === 'OFF' || (!profile && pageInfo?.state === 'offline')) {
+    return result('offline', receivedAt);
+  }
+  if (profileState === 'ON' || pageInfo?.state === 'live') {
+    const sources = [
+      ...(profile ? liveGenericFlvSources(profile, receivedAt) : []),
+      ...(profile ? liveSources(profile.stream?.hls, receivedAt) : []),
+    ];
+    const programme = result('live', receivedAt, pageInfo?.liveId || String(live?.liveId || ''), null, sources);
+    if (pageInfo?.signedPage?.length) programme.signedPage = pageInfo.signedPage;
+    return programme;
+  }
+  if (profileState === 'REPLAY' || pageInfo?.state === 'replay') {
+    const id = urlOf(live?.hls)?.searchParams.get('vid') ?? urlOf(live?.hlsUrl)?.searchParams.get('vid');
+    const uid = String(live?.uid ?? '');
+    if (!/^\d{1,20}$/.test(id ?? '') || !/^\d{1,20}$/.test(uid)) return result('replay', receivedAt);
+    const measuredAt = numberOrNull(live.updateCacheTime) * 1000;
+    const position = measuredAt > 0 && measuredAt <= receivedAt + 5000 ? numberOrNull(live.videoSyncTime) : null;
+    const asOf = position === null ? receivedAt : measuredAt;
+    const request = new URL(MOMENT);
+    request.searchParams.set('videoId', id);
+    const moment = (await readJson(fetchPage, request.href).catch(error => {
+      if (error.status === 401 || error.status === 403) throw error;
+      return null;
+    }))?.data?.moment;
+    const info = moment?.videoInfo;
+    if (String(info?.vid) !== id || String(moment?.uid) !== uid ||
+        (String(info?.actorUid) !== uid && String(info?.uid) !== uid)) return result('replay', asOf, id, position);
+    if ([moment, info].some(restricted)) return result('restricted', receivedAt);
+    return result('replay', asOf, id, position, replaySources(info.definitions, uid, now()));
+  }
+  return result(pageInfo?.state || 'unknown', receivedAt);
+}
+
+export function createHuyaRoomResolver(fetchPage = fetch, now = Date.now) {
+  const rooms = new Map();
+  return async function resolveHuyaRoom(roomId, {fresh = false} = {}) {
+    if (typeof roomId !== 'string' || !VALID_HUYA_ROOM_ID.test(roomId)) {
+      return result('unknown', now());
+    }
+    let entry = rooms.get(roomId);
+    if (!entry) {
+      if (rooms.size >= 32) rooms.delete(rooms.keys().next().value);
+      entry = {cached: undefined, expires: 0, freshAfter: 0, pending: undefined};
+      rooms.set(roomId, entry);
+    }
+    if (entry.pending) return signSources(await entry.pending, now());
+    const time = now();
+    if (entry.cached && time < entry.freshAfter) {
+      if (time >= entry.expires) {
+        const sources = entry.cached.sources.filter(s => !s.expiresAt || time + EXPIRY_MARGIN_MS < s.expiresAt);
+        if (sources.length !== entry.cached.sources.length) entry.cached = {...entry.cached, sources};
+      }
+      return signSources(entry.cached, time);
+    }
+    if (entry.cached && !fresh && time < entry.expires) return signSources(entry.cached, time);
+    entry.pending = getHuyaRoom(fetchPage, roomId, now)
+      .catch(error => result(error.status === 401 || error.status === 403 ? 'restricted' : 'unknown', now()))
+      .then(programme => {
+        entry.cached = programme;
+        const received = now();
+        entry.expires = Math.min(received + CACHE_MS,
+          ...programme.sources.filter(source => source.expiresAt).map(source => source.expiresAt - EXPIRY_MARGIN_MS));
+        entry.freshAfter = received + FRESH_INTERVAL_MS;
+        entry.pending = undefined;
+        return programme;
+      });
+    return signSources(await entry.pending, now());
+  };
+}
+
 export const resolveHuyaProgramme = createHuyaProgrammeResolver();

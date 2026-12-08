@@ -74,6 +74,10 @@
       visuals: Object.freeze(visuals),
       matchVolume: cap(saved?.matchVolume, 0, 100, 65),
       mouseSensitivity: cap(saved?.mouseSensitivity, .25, 2.5, 1),
+      screenBandwidthMbps: cap(saved?.screenBandwidthMbps, 7.5, 100, 15),
+      screenBitrateMbps: cap(saved?.screenBitrateMbps, 1.5, 10, 2.5),
+      screenPreset: ['1080p30', '1080p60', '1440p30'].includes(saved?.screenPreset) ? saved.screenPreset : '1080p30',
+      screenQualityMode: saved?.screenQualityMode === 'motion' ? 'motion' : 'detail',
       team: validTeam(normalizeTeam(saved?.team)) ? normalizeTeam(saved?.team) || 'none' : 'none',
       choseTeam: saved?.choseTeam === true || Boolean(saved?.team && saved.team !== 'none' && validTeam(normalizeTeam(saved.team))),
       avatarColor: /^#[0-9a-f]{6}$/i.test(saved?.avatarColor) ? saved.avatarColor.toLowerCase() : '#15baa5',
@@ -95,6 +99,18 @@
   const saveStatus = $('settings-save-status');
   const matchVolume = $('settings-match-volume');
   const sensitivity = $('settings-sensitivity');
+  const screenBandwidth = $('screen-share-bandwidth');
+  const screenBitrate = $('screen-share-bitrate');
+  const screenPreset = $('screen-share-preset');
+  const screenQuality = $('screen-share-quality');
+  if (screenPreset) {
+    screenPreset.value = state.screenPreset;
+    screenPreset.addEventListener('change', () => update({ screenPreset: screenPreset.value }));
+  }
+  if (screenQuality) {
+    screenQuality.value = state.screenQualityMode;
+    screenQuality.addEventListener('change', () => update({ screenQualityMode: screenQuality.value }));
+  }
   const team = $('settings-team');
   const customTeam = $('settings-custom-team');
   const teamError = $('settings-team-error');
@@ -395,6 +411,16 @@
     $('settings-sensitivity-value').textContent = state.mouseSensitivity.toFixed(2) + '×';
     fillRange(matchVolume);
     fillRange(sensitivity);
+    if (screenBandwidth) {
+      screenBandwidth.value = state.screenBandwidthMbps;
+      $('screen-share-bandwidth-value').textContent = state.screenBandwidthMbps.toFixed(1) + ' Mbps';
+      fillRange(screenBandwidth);
+    }
+    if (screenBitrate) {
+      screenBitrate.value = state.screenBitrateMbps;
+      $('screen-share-bitrate-value').textContent = state.screenBitrateMbps.toFixed(1) + ' Mbps';
+      fillRange(screenBitrate);
+    }
   }
   matchVolume.addEventListener('input', () => {
     update({ matchVolume: +matchVolume.value });
@@ -402,6 +428,14 @@
   });
   sensitivity.addEventListener('input', () => {
     update({ mouseSensitivity: +sensitivity.value });
+    updateVolumes();
+  });
+  screenBandwidth?.addEventListener('input', () => {
+    update({ screenBandwidthMbps: cap(+screenBandwidth.value, 7.5, 100, 15) });
+    updateVolumes();
+  });
+  screenBitrate?.addEventListener('input', () => {
+    update({ screenBitrateMbps: cap(+screenBitrate.value, 1.5, 10, 2.5) });
     updateVolumes();
   });
   updateVolumes();
@@ -519,7 +553,7 @@
   const adminRoomPasswordForm = $('room-admin-room-password-form');
   const adminNewPassword = $('room-admin-new-password');
   const adminStatus = $('room-admin-status');
-  const roomChannels = ['zh','en','huya','bili1883358196','custom'];
+  const roomChannels = ['zh','zh-official','en','huya','bili1883358196','custom'];
   let adminQueue = Promise.resolve();
   let adminVisit = 0, adminOpen = false, adminBusy = false, adminUnlocked = false, channelRevision = 0;
   let confirmedChannel = 'zh';
@@ -675,7 +709,7 @@
         if (response.status === 400 || response.status === 404) {
           const err = await response.json().catch(() => ({}));
           const errorLabels = {
-            invalid_custom_stream:'自定义直播源格式或地址无效，请检查 B 站房号或 https:// 链接。',
+            invalid_custom_stream:'自定义直播源格式或地址无效，请检查虎牙/B站房号或 https:// 链接。',
             cannot_kick_self:'不能踢出自己。',
             cannot_mute_self:'不能对自己执行管理员禁麦。',
             member_not_found:'该成员已离开房间。',

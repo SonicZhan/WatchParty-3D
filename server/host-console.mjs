@@ -266,18 +266,64 @@ export async function createHostConsole({
     };
   }
 
+  function bearerToken(req) {
+    const auth = req.headers.authorization;
+    if (typeof auth !== 'string') return null;
+    const match = auth.match(/^Bearer\s+(\S{1,512})$/i);
+    return match ? match[1] : null;
+  }
+
+  function checkRate(ip, now) {
+    if (!attempts.has(ip) && attempts.size >= 1024) {
+      for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
+      if (attempts.size >= 1024) return null;
+    }
+    let entry = attempts.get(ip);
+    if (!entry || entry.until <= now) {
+      entry = { count: 0, until: now + 60_000 };
+      attempts.set(ip, entry);
+    }
+    if (totalAttempts.until <= now) totalAttempts = { count: 0, until: now + 60_000 };
+    if (entry.count >= 6 || totalAttempts.count >= 60) return null;
+    return entry;
+  }
+
   async function route(req, res, routePath) {
+    const bearer = bearerToken(req);
+    let tokenAuth = false;
+    if (req.headers.authorization !== undefined) {
+      const ip = getClientIp(req);
+      const now = Date.now();
+      const entry = checkRate(ip, now);
+      if (!entry) {
+        return reply(res, 429, { error: 'rate_limited', message: '尝试过于频繁，请 1 分钟后再试' });
+      }
+      if (!bearer || !verifyHostToken(bearer)) {
+        entry.count++;
+        totalAttempts.count++;
+        return reply(res, 401, {
+          error: 'invalid_host_token',
+          message: '后台令牌无效（host-token 每次服务重启会重新生成，除非设置了 ROOM_HOST_TOKEN）',
+        });
+      }
+      attempts.delete(ip);
+      tokenAuth = true;
+    }
+
     if (routePath === '/api/host/state') {
       if (req.method !== 'GET') return reply(res, 405, { error: 'method_not_allowed' });
-      return reply(res, 200, await buildState(req));
+      return reply(res, 200, await buildState(req, tokenAuth));
     }
     if (req.method !== 'POST') return reply(res, 405, { error: 'method_not_allowed' });
-    if (!originOK(req, true)) return reply(res, 403, { error: 'invalid_origin' });
+    // Bearer 令牌不会被浏览器跨站自动携带，且服务端不返回 CORS 头，因此放行无 Origin 的命令行与服务端请求。
+    if (!tokenAuth && !originOK(req, true)) return reply(res, 403, { error: 'invalid_origin' });
 
     if (routePath === '/api/host/lock') {
       revokeHostAuth();
-      res.setHeader('Set-Cookie', formatCookie(req, '', 0));
-      return reply(res, 200, { ok: true });
+      if (!tokenAuth) res.setHeader('Set-Cookie', formatCookie(req, '', 0));
+      return reply(res, 200, tokenAuth
+        ? { ok: true, note: 'host-token 本身仍有效，重启服务或更换 ROOM_HOST_TOKEN 才能轮换' }
+        : { ok: true });
     }
     if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
       return reply(res, 415, { error: 'invalid_content_type' });
@@ -287,19 +333,8 @@ export async function createHostConsole({
     if (routePath === '/api/host/unlock') {
       const ip = getClientIp(req);
       const now = Date.now();
-      if (!attempts.has(ip) && attempts.size >= 1024) {
-        for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
-        if (attempts.size >= 1024) {
-          return reply(res, 429, { error: 'rate_limited', message: '尝试过于频繁，请 1 分钟后再试' });
-        }
-      }
-      let entry = attempts.get(ip);
-      if (!entry || entry.until <= now) {
-        entry = { count: 0, until: now + 60_000 };
-        attempts.set(ip, entry);
-      }
-      if (totalAttempts.until <= now) totalAttempts = { count: 0, until: now + 60_000 };
-      if (entry.count >= 6 || totalAttempts.count >= 60) {
+      const entry = checkRate(ip, now);
+      if (!entry) {
         return reply(res, 429, { error: 'rate_limited', message: '尝试过于频繁，请 1 分钟后再试' });
       }
       const tokenOk = typeof data?.token === 'string' && verifyHostToken(data.token);
@@ -318,7 +353,7 @@ export async function createHostConsole({
       return reply(res, 200, await buildState(req, true));
     }
 
-    if (!isAuthorized(req)) {
+    if (!tokenAuth && !isAuthorized(req)) {
       return reply(res, 403, { error: 'host_auth_required', message: '需要管理员权限，请先解锁管理后台' });
     }
 
@@ -448,8 +483,10 @@ export async function createHostConsole({
       }
       await admin.updateAdminPassword(data.password);
       revokeHostAuth();
-      const refreshed = issueCookie(req);
-      if (refreshed) res.setHeader('Set-Cookie', refreshed);
+      if (!tokenAuth) {
+        const refreshed = issueCookie(req);
+        if (refreshed) res.setHeader('Set-Cookie', refreshed);
+      }
       return reply(res, 200, { ok: true });
     }
 

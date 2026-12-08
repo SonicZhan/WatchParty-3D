@@ -123,9 +123,12 @@ ROOM_SETUP_MODE=1 node server/room.mjs
 
 # 或 Windows PowerShell 一键启动
 powershell -File server/start-room.ps1
+
+# 也可使用零依赖命令行工具无界面开房或供脚本/Agent 操作（详见 server/README.md）
+node server/cli.mjs help
 ```
 
-更多服务端环境变量、房间管理与反代部署说明见 [server/README.md](server/README.md)。
+更多服务端环境变量、房间管理、CLI/Agent 操作与反代部署说明见 [server/README.md](server/README.md#命令行与-agent-操作serverclimjs)。
 
 ## 测试 / Tests
 

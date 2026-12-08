@@ -4,6 +4,17 @@
 
 ---
 
+## [v1.2.3] - 2026-12-09
+
+### 新增 / Added
+- **服务端命令行工具与 Agent 无界面操作支持**（`server/cli.mjs`、`server/host-console.mjs`、`server/room.mjs`、`server/package.json`、`server/cli.test.mjs`）：
+  - `/api/host/*` 管理接口新增 `Authorization: Bearer <host-token>` 鉴权支持，免去浏览器 Cookie 与 `Origin` 头依赖（同时与后台解锁共用 6 次/分钟 IP 限流）；
+  - 新增零依赖 CLI `server/cli.mjs`（含 `guansai` bin 与 `npm run cli --prefix server`），支持状态/成员/切台/直播源预设/场次/容量/公告/改密/B 站凭据/虎牙备用源/清聊天/停共享/锁定与通用 `api` 兜底命令；
+  - 支持 `--json` 结构化输出、`--yes` 高危操作确认与稳定退出码（`0`–`6`），并提供 `commands --json` 机器可读命令目录供 Agent 发现；
+  - 新增离线无界面初始化命令 `init`（支持 `--password-stdin` 安全写入 `room.json` 与 `admin-password`）、`login` 与 `token [--link]`，并补齐服务端集成与离线回归测试 `server/cli.test.mjs`。
+
+---
+
 ## [v1.2.2] - 2026-12-08
 
 ### 安全加固 / Security

@@ -69,6 +69,55 @@ WSS 兜底采用 16 kHz、16 位小端单声道 PCM，每 40 ms 一帧。每个�
 
 `watch-relay.mjs` 与 `watch-sync.js` 为早期 VP8/Opus WebM 切片 HTTP 中继实现。当前主页面已不再默认加载 `watch-sync.js`；配置房间管理员后，普通观众无法直接开启传统标签页共享，仅当房主在「屏幕共享」中显式选择 `relay` 传输模式时由受控权限通道复用该中继管道。`watch-sync.js` 暂保留以支持 `server/watch-quality.test.mjs` 的画质基准测试。
 
+### 命令行与 Agent 操作（`server/cli.mjs`）
+
+除浏览器 `/setup` 后台外，服务端提供零依赖命令行工具 `server/cli.mjs`，并在 `/api/host/*` 接口支持 `Authorization: Bearer <host-token>` 鉴权，方便纯终端管理员、自动化脚本与 AI Agent 直接操控（无需浏览器 Cookie 或 `Origin` 头）。
+
+- **鉴权与令牌**：
+  - `host-token` 默认在每次服务启动时重新生成并写入 `ROOM_DATA_DIR/host-token`（权限 `0600`）；若设置了 `ROOM_HOST_TOKEN`，重启后保持固定。
+  - Bearer 鉴权失败与网页解锁共用每 IP 每分钟 6 次（全局 60 次）的限流保护；连续失败将返回 `429`（CLI 退出码 `6`）。
+- **地址与环境变量**：
+  - `--url <base>` / `GUANSAI_URL`：服务端基址，默认 `http://127.0.0.1:${ROOM_PORT||41732}`。
+  - `--token <t>` / `GUANSAI_HOST_TOKEN` / `ROOM_HOST_TOKEN` / `--token-file <path>`：后台令牌，默认读取 `<ROOM_DATA_DIR>/host-token`（未设 `ROOM_DATA_DIR` 时为 `server/.local/host-token`）。
+  - `--data-dir <dir>`：覆盖 `ROOM_DATA_DIR`（离线命令与默认令牌路径均使用该目录）。
+- **脚本与 Agent 友好参数**：
+  - `--json`：`stdout` 仅输出单个 JSON 文档；错误以 `{"ok":false,"error","message","status"}` 输出到 `stderr`。
+  - `-y, --yes`：确认高风险操作（`kick`、`kick-all`、`room-password`、`admin-password`、`chat clear`、`lock`、`bili-auth clear`）；非 TTY 或 `--json` 模式未传 `--yes` 时直接以退出码 `5` 拒绝执行。
+  - **退出码**：`0` 成功、`1` 服务端/常规错误、`2` 用法错误、`3` 鉴权失败（401/403）、`4` 连接失败、`5` 缺少 `--yes` 确认、`6` 请求被限流（429）。
+
+| 命令 | 说明 |
+| --- | --- |
+| `commands [--json]` / `help [cmd]` | 输出机器可读命令目录（供 Agent 发现）或帮助文本 |
+| `health` / `status` / `members` | 健康检查（免鉴权）、查看房间全量状态、列出在线成员 |
+| `kick` / `mute` / `unmute <member>` | 按成员 ID 或唯一精确昵称踢人/禁麦/解除；另有 `mute-all` / `unmute-all` / `kick-all` |
+| `channel [set \| custom \| preset]` | 查看当前频道，或切换内置频道、自定义流、已保存预设 |
+| `streams [list \| add \| remove]` | 查看、保存或删除自定义直播源预设（支持 `--activate` 立即切台） |
+| `show set <名称> [编号]` / `capacity <1-50>` | 更新门票场次与持久化房间人数上限 |
+| `announce <文本> \| --clear` / `public-url` | 发布或清空全房公告；设置或清除公网 `https://` 分享地址 |
+| `room-password` / `admin-password` | 修改房间入场密码或管理员密码（支持 `--stdin` 从标准输入读取） |
+| `chat clear` / `huya-manual` / `bili-auth` | 清空聊天记录、配置虎牙手动备用 FLV、管理 B 站 `SESSDATA`（支持 `--stdin`） |
+| `hide-ip on\|off` / `screen-share stop` / `lock` | 开关登录窗隐藏 IP、停止屏幕共享、吊销后台 Cookie 与宿主共享 WS |
+| `api <METHOD> </api/...> [--data '<json>']` | 原样调用 `/api/*` 的通用兜底入口 |
+| `init` / `login` / `token [--link]` | 离线无界面初始化 `room.json`、查看入场信息或生成 `/setup?token=...` 链接 |
+
+~~~sh
+# 无界面离线初始化（无需先启动服务或打开网页向导）
+printf '%s\n' '<ROOM_PASSWORD>' | node server/cli.mjs init --room-id 12345678 --password-stdin --admin-password '<ADMIN_PASSWORD>' --capacity 16
+
+# 本机状态查询与切台（--json 适合脚本与 Agent）
+node server/cli.mjs status --json
+node server/cli.mjs channel set zh-official --json
+
+# Docker 容器内执行（自动读取容器环境变量 ROOM_DATA_DIR=/state）
+docker exec guansai-cinema node server/cli.mjs status --json
+
+# 直接使用 curl + Bearer 令牌调用后台接口（无需 Cookie 与 Origin 头）
+curl -sS -H "Authorization: Bearer $(cat state/host-token)" http://127.0.0.1:41732/api/host/state
+curl -sS -X POST -H "Authorization: Bearer $(cat state/host-token)" -H "Content-Type: application/json" -d '{"capacity":20}' http://127.0.0.1:41732/api/host/capacity
+~~~
+
+> **安全提示**：`host-token` 等同于完整的服务端后台控制权限。远程调用务必通过 `https://<YOUR_SERVER_IP>:80` 或 SSH / `docker exec` 在本机回环执行；切勿将令牌或密码写入 Git 仓库、脚本日志，修改密码与 SESSDATA 时优先使用 `--stdin` / `--password-stdin` 避免留在 shell 历史记录中。
+
 ### 测试
 
 运行全部 25 组非浏览器单元与服务端集成测试（在临时目录和随机本地端口验证 1–50 人容量、凭据、座位冲突和释放、信令转发、管理权限、向导/后台鉴权与重启持久化）：

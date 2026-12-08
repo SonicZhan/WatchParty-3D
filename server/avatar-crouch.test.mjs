@@ -124,3 +124,41 @@ test('ticket presentation follows the body heading and stays in front of the fir
   }
   avatar.dispose();
 });
+
+test('first-person ticket inspect keeps 3D right arm relaxed out of view while right-click show still raises it',async()=>{
+  const {avatar,THREE}=await loadAvatar({spectatorScale:2/3});
+  avatar.setFirstPerson(true);
+  avatar.root.rotation.y=1.8;
+  const claw=avatar.pingParts.get(492);
+  assert.ok(claw,'right-hand claw mesh is registered');
+  const direction=new THREE.Vector3();
+  const heading=avatar.root.getWorldDirection(new THREE.Vector3());
+  const idlePos=new THREE.Vector3();
+  const inspectPos=new THREE.Vector3();
+  const camera=new THREE.Vector3();
+  for(const stance of [{},{seated:1},{crouch:1},{speed:1,stride:1,turn:-1,headTurn:1}]) {
+    avatar.pose({...stance,heldTicket:1});
+    avatar.root.updateMatrixWorld(true);
+    claw.getWorldPosition(idlePos);
+
+    avatar.pose({...stance,heldTicket:1,ticketInspect:1});
+    avatar.root.updateMatrixWorld(true);
+    claw.getWorldPosition(inspectPos);
+    avatar.getCameraEyeLocal(camera);
+    assert.ok(inspectPos.distanceTo(idlePos)<1e-4,
+      '3D right hand stays in its relaxed rest pose during first-person inspect '+JSON.stringify(stance));
+    if(!stance.crouch) {
+      assert.ok(inspectPos.y<camera.y-.15,
+        '3D right hand stays well below eye level during first-person inspect '+JSON.stringify(stance));
+    }
+
+    avatar.pose({...stance,heldTicket:1,ticketShow:1});
+    avatar.root.updateMatrixWorld(true);
+    camera.z+=.09*2/3;
+    assert.ok(avatar.ticketSocket.position.z-camera.z>.045*2/3,'right-click show clears near plane');
+    avatar.ticketSocket.getWorldDirection(direction);
+    assert.ok(direction.y>.55,'right-click show tilts paper up towards seated reader');
+    assert.ok(direction.setY(0).normalize().dot(heading)>.999,'right-click show follows body heading');
+  }
+  avatar.dispose();
+});

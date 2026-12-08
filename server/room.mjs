@@ -1046,5 +1046,5 @@ server.listen(port,host,()=>{
   console.log('Cinema room '+config.id+' listening on http://'+host+':'+port+roomPath);
   console.log('Host console token saved to '+hostConsole.hostTokenPath);
 });
-function stop(){clearInterval(maintenance);huyaDanmu.close();biliDanmu.close();programmeClock.close();watch.close();for(const p of members.values())p.ws.terminate();server.close();server.closeAllConnections();}
+function stop(){clearInterval(maintenance);huyaDanmu.close();biliDanmu.close();programmeClock.close();watch.close();for(const p of members.values())p.ws.terminate();for(const ws of hostScreenWss.clients)ws.terminate();wss.close();hostScreenWss.close();server.close();server.closeAllConnections();}
 process.once('SIGINT',stop);process.once('SIGTERM',stop);

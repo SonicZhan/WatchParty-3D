@@ -352,6 +352,7 @@
       const wave=board ? raisedAmount*Math.sin(time*5.2) : 0;
       const show=clamp(state.ticketShow || 0,0,1), inspect=clamp(state.ticketInspect || 0,0,1);
       const hold=Math.min(1,show+inspect), inward=hold ? inspect/(show+inspect) : 0;
+      const armHold=firstPerson ? show : hold, armInward=firstPerson ? 0 : inward;
       const sit=state.seated || 0, stand=1-sit, crouch=smoothstep(state.crouch || 0,0,1)*stand;
       const gait=smoothstep(speed,.03,1.25)*stand;
       const jump=state.jump ?? -1;
@@ -417,15 +418,15 @@
       body.position.y=firstPerson ? 0 : .004*Math.sin(time*2.5);
       body.rotation.set((.10*gait-.12*stopPulse)*fpSway+.22*lean+.035*sit-.09*cheerLift,
         (.13*turn+.06*Math.sin(stride)*gait)*fpSway,-.11*turn*fpSway);
-      if (hold) {
+      if (armHold) {
         const {arm,elbow,grip}=limbs[0];
-        arm.scale.setScalar(lerp(arm.scale.x,1,hold));
+        arm.scale.setScalar(lerp(arm.scale.x,1,armHold));
         // Cancel chassis lean and twist at the shoulder so the wrist follows the player's heading.
         shoulderRotation.copy(body.quaternion).invert().multiply(
-          cardRotation.setFromEuler(jointAngles.set(lerp(-2.04,-1.74,inward)+crouch*lerp(.24,.64,inward),0,.34)));
-        arm.quaternion.slerp(shoulderRotation,hold);
-        elbow.rotation.x=lerp(elbow.rotation.x,lerp(-.05,-1.03,inward),hold);
-        grip.rotation.x=lerp(grip.rotation.x,lerp(2.00,2.77,inward),hold);
+          cardRotation.setFromEuler(jointAngles.set(lerp(-2.04,-1.74,armInward)+crouch*lerp(.24,.64,armInward),0,.34)));
+        arm.quaternion.slerp(shoulderRotation,armHold);
+        elbow.rotation.x=lerp(elbow.rotation.x,lerp(-.05,-1.03,armInward),armHold);
+        grip.rotation.x=lerp(grip.rotation.x,lerp(2.00,2.77,armInward),armHold);
       }
       neck.rotation.set(-.6*body.rotation.x,clamp(headTurn,-1,1)+.16*turn,-.45*body.rotation.z);
       neck.position.y=lerp(eyeY,crouchedEyeY,crouch)-(eyeY-1.19)-restHip;
@@ -446,11 +447,11 @@
       gazeY=lerp(gazeY,clamp((state.gazeY || 0)+glanceY,-1,1),ease);
       for (const {gaze} of limbs) gaze.rotation.set(-.64*gazeY,.72*gazeX,0,'YXZ');
       toAvatarSpace(limbs[0].grip,ticketSocket.position.set(0,0,.168));
-      cardRotation.copy(showTicket).slerp(inspectTicket,inward);
-      ticketSocket.quaternion.copy(restTicket).slerp(cardRotation,hold);
+      cardRotation.copy(showTicket).slerp(inspectTicket,armInward);
+      ticketSocket.quaternion.copy(restTicket).slerp(cardRotation,armHold);
       // Keep the contact on the lower edge while turning the paper towards the face.
-      cardOffset.set(lerp(.099,-.099,inward),.045,0).applyQuaternion(cardRotation);
-      ticketSocket.position.add(cardOffset.lerp(restOffset,1-hold));
+      cardOffset.set(lerp(.099,-.099,armInward),.045,0).applyQuaternion(cardRotation);
+      ticketSocket.position.add(cardOffset.lerp(restOffset,1-armHold));
       boardHand.visible=!firstPerson && (propId==='artboard' || propId==='lightboard' || propId==='binoculars');
       if(propView) {
         if(isFlashlight) {

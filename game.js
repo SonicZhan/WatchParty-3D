@@ -614,7 +614,7 @@
   let ticketAction = 'idle', inspectBlend = 0, heldTicketButtons = 0;
   function setTicketAction(action) {
     ticketAction = action;
-    if (ticketAction === 'inspect' && view !== 'first') {
+    if (ticketAction === 'inspect' && view !== 'first' && !(view === 'follow' && phase === 'sit')) {
       firstYaw = yaw;
       firstPitch = 0;
       if (phase === 'sit') faceScreen();
@@ -749,7 +749,7 @@
   const goal = new THREE.Vector3(),
     lookGoal = new THREE.Vector3(),
     look = new THREE.Vector3();
-  let firstGround = 0, firstStepOffset = 0, firstEyeHeight = 0;
+  let firstGround = 0, firstStepOffset = 0, firstEyeHeight = 0, wasFirstPerson = false;
   let followGround = 0, followStepOffset = 0;
   let bodyGround = 0, bodyStepOffset = 0;
   const cameraButtons = [...document.querySelectorAll('[data-camera]')];
@@ -786,7 +786,8 @@
   function updateCamera(dt, snap = false) {
     const narrow = camera.aspect < 0.85;
     const seatEye = view === 'follow' && phase === 'sit';
-    const firstPerson = view === 'first' || ticketAction === 'inspect';
+    const firstPerson = view === 'first' || (ticketAction === 'inspect' && !seatEye);
+    const fpSnap = snap || (firstPerson && !wasFirstPerson);
     // Keep the very same hovering hands, knees, feet and lower shell visible from inside.
     avatar.setFirstPerson(firstPerson || seatEye);
     const holding = !!window.ticketInventory?.isHeld();
@@ -797,12 +798,12 @@
       if (phase === 'sit') eyeLocal.y = avatar.seatedEyeHeight;
       const heightBlend = ease(18, dt);
       const stepBlend = ease(12, dt);
-      firstEyeHeight = snap ? eyeLocal.y : lerp(firstEyeHeight, eyeLocal.y, heightBlend);
+      firstEyeHeight = fpSnap ? eyeLocal.y : lerp(firstEyeHeight, eyeLocal.y, heightBlend);
       const ground = floorHeight(pos.x, pos.y);
       const rise = ground - firstGround;
       // Compensate for a discrete step up. Downward steps already fall through
       // the movement physics, which also supplies the full height of a jump.
-      if (snap) firstStepOffset = 0;
+      if (fpSnap) firstStepOffset = 0;
       else if (phase === 'free' && jumpTime < 0 && rise > .035) firstStepOffset -= rise;
       firstStepOffset *= 1 - stepBlend;
       firstGround = ground;
@@ -902,7 +903,7 @@
     const canZoom = firstPerson || seatEye;
     const wantedFov = canZoom ? lerp(baseFov + speedFov, 21, binoZoom) : baseFov + (view === 'follow' ? speedFov : 0);
     if (Math.abs(wantedFov - camera.fov) > 0.02) {
-      camera.fov = snap ? wantedFov : lerp(camera.fov, wantedFov, ease(13, dt));
+      camera.fov = fpSnap ? wantedFov : lerp(camera.fov, wantedFov, ease(13, dt));
       camera.updateProjectionMatrix();
     }
     if (binoOverlay) {
@@ -935,6 +936,7 @@
       camera.rotation.x = clamp(camera.rotation.x + panPitch, -1.43, 1.43);
       camHeading = camera.rotation.y;
     }
+    wasFirstPerson = firstPerson;
   }
   const sitButton = document.querySelector('#sit'),
     stateLabel = document.querySelector('#state'),
@@ -1639,6 +1641,7 @@
     const sightPitch = view === 'first' ? firstPitch : Math.asin(clamp(gazeDirection.y, -1, 1));
     const gazeAngle = shortest(yaw + headTurn, sightYaw);
     const inFirstPerson = view === 'first' || (view === 'follow' && phase === 'sit');
+    avatar.setFirstPerson(inFirstPerson || ticketAction === 'inspect');
     if (!inFirstPerson && propRaised === 'binoculars') propRaised = false;
     const usingBino = item === 'binoculars' && propRaised === 'binoculars' && inFirstPerson && !focused && !document.querySelector('dialog[open]');
     binoZoom = lerp(binoZoom, Number(usingBino), ease(14, dt));

@@ -75,9 +75,11 @@ test('host and password-gated client screen sharing P2P signaling, permissions, 
   const pw = 'room-share-pass-2026';
   const adminPw = 'admin-share-2026';
   let child;
+  let cleanedUp = false;
   const sockets = [];
 
   const start = async () => {
+    if (cleanedUp) throw new Error('test already cleaned up');
     const env = {
       ...process.env,
       ROOM_PORT: String(port),
@@ -95,13 +97,23 @@ test('host and password-gated client screen sharing P2P signaling, permissions, 
     ]);
   };
   const stop = async () => {
-    if (child && child.exitCode === null && child.signalCode === null) {
-      const ended = once(child, 'exit');
-      child.kill();
-      await ended;
+    const proc = child;
+    if (proc && proc.exitCode === null && proc.signalCode === null) {
+      const ended = once(proc, 'exit');
+      proc.kill();
+      const killTimer = setTimeout(() => {
+        if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
+      }, 3000);
+      killTimer.unref?.();
+      try {
+        await ended;
+      } finally {
+        clearTimeout(killTimer);
+      }
     }
   };
   t.after(async () => {
+    cleanedUp = true;
     for (const ws of sockets) ws.terminate();
     await stop();
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

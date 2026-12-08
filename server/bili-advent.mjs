@@ -288,7 +288,7 @@ export function createBiliDanmu({makeClient=()=>new BilibiliApiClient({fetch:(ur
     if(entry.expiry)clearTimeout(entry.expiry);
     clients.delete(res);
     if(!res.destroyed && !res.writableEnded)res.end();
-    if(!clients.size)idle=setTimeout(stop,15000);
+    if(!clients.size){idle=setTimeout(stop,15000);idle.unref?.();}
   }
   async function connect(){
     if(socket||connecting||!clients.size)return;
@@ -328,5 +328,5 @@ export function createBiliDanmu({makeClient=()=>new BilibiliApiClient({fetch:(ur
     if(!group)return;
     for(const entry of [...clients.values()]) if(entry.group===group) drop(entry.res);
   }
-  return {route,revokeGroup,close(){clearTimeout(idle);stop();for(const entry of [...clients.values()])drop(entry.res);}};
+  return {route,revokeGroup,close(){for(const entry of [...clients.values()])drop(entry.res);clearTimeout(idle);stop();}};
 }

@@ -238,8 +238,8 @@ kbd {
 #stage.locked { cursor: none; }
 #stage.locked #game { cursor: none; outline: none; }
 #stage:is(.locked, .focused) :is(.views, .pad, .turnpad, .pose-actions, #immersive),
-#stage.focused :is(.readout, .play-keys, #sit, #cheer, #choose-seat, #inventory-hud),
-#stage.locked:not(.focused) :is(.actions, #room-bar) { display: none; }
+#stage.focused :is(.readout, .play-keys, #sit, #cheer, #action-settings, #choose-seat, #inventory-hud),
+#stage.locked:not(.focused) #room-bar { display: none; }
 #stage.focused .actions { top: 7px; right: var(--gutter); bottom: auto; z-index: 5; }
 #stage.focused:fullscreen .actions { right: calc(var(--gutter) + 57px); }
 #failure {

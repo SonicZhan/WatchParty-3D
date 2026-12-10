@@ -48,6 +48,13 @@
   const PCM_DURATION = PCM_BYTES / 2 / PCM_RATE;
   const WORKLET_URL = new URL('voice-worklet.js', document.currentScript.src);
   const MARK_SOUND_URL = new URL('assets/audio/codex-complete.wav', document.currentScript.src);
+  const CUE_SOUND_URLS = {
+    'mic-on': new URL('assets/audio/kook-mic-on.mp3', document.currentScript.src),
+    'mic-off': new URL('assets/audio/kook-mic-off.mp3', document.currentScript.src),
+    'ptt-start': new URL('assets/audio/kook-ptt-start.mp3', document.currentScript.src),
+    'ptt-end': new URL('assets/audio/kook-ptt-end.mp3', document.currentScript.src),
+    join: new URL('assets/audio/kook-user-join.mp3', document.currentScript.src),
+  };
 
   function sourceOffset(listener, source) {
     if (!listener || !source) return null;
@@ -65,10 +72,13 @@
 
   window.createRoomVoice = function createRoomVoice({
     sendSignal, onStatus = () => {}, notify = () => {}, iceServers = [],
-    occlusion, plan, sendPcm, sendFallback, getPeerVolume = () => 1,
+    occlusion, plan, sendPcm, sendFallback, getPeerVolume = () => 1, getSfxVolume = () => 1,
   } = {}) {
+    const sfxScale = () => Math.max(0, Math.min(1, Number(getSfxVolume()) || 0));
     const peers = new Map();
     const markSounds = new Set();
+    const cueSounds = new Set();
+    const cueBuffers = new Map();
     const obstruction = occlusion || makeSeatOcclusion(plan);
     const Audio = window.AudioContext || window.webkitAudioContext;
     const available = Boolean(Audio && (window.RTCPeerConnection || sendFallback));
@@ -301,11 +311,12 @@
     }
 
     function markVolume(playerId) {
-      return playerId && playerId !== identity ? getPeerVolume(playerId) : 1;
+      const base = playerId && playerId !== identity ? getPeerVolume(playerId) : 1;
+      return base * sfxScale();
     }
 
     async function playMark(origin, listener = spatial?.listener, playerId) {
-      if (deafened || !sourceOffset(listener, origin) || !Audio || disposed) return false;
+      if (deafened || sfxScale() <= 0 || !sourceOffset(listener, origin) || !Audio || disposed) return false;
       const requestedAt = performance.now();
       const session = markSession;
       if (context?.state !== 'running') {
@@ -331,6 +342,94 @@
       applySpatialGain(sound, offset, context.currentTime, 0, true);
       markSounds.add(sound);
       clip.onended = () => disposeMark(sound);
+      clip.start();
+      return true;
+    }
+
+    const SYNTH_CUES = {
+      'mic-on': [[523.25, 0, 0.065, 0.55], [698.46, 0.055, 0.085, 0.6]],
+      'mic-off': [[587.33, 0, 0.065, 0.55], [440, 0.055, 0.09, 0.5]],
+      'ptt-start': [[659.25, 0, 0.055, 0.45]],
+      'ptt-end': [[493.88, 0, 0.06, 0.4]],
+      join: [[523.25, 0, 0.08, 0.5], [659.25, 0.065, 0.09, 0.55], [783.99, 0.13, 0.12, 0.6]],
+    };
+
+    function loadCueSound(name) {
+      const url = Object.hasOwn(CUE_SOUND_URLS, name) ? CUE_SOUND_URLS[name] : null;
+      if (!url || !context) return Promise.resolve(null);
+      let pendingBuffer = cueBuffers.get(name);
+      if (!pendingBuffer) {
+        pendingBuffer = fetch(url)
+          .then(response => {
+            if (response.status === 404) {
+              const err = new Error('Cue asset missing');
+              err.missing = true;
+              throw err;
+            }
+            if (!response.ok) throw new Error('Could not load cue sound');
+            return response.arrayBuffer();
+          })
+          .then(buffer => context.decodeAudioData(buffer))
+          .catch(err => {
+            if (!err?.missing) cueBuffers.delete(name);
+            return null;
+          });
+        cueBuffers.set(name, pendingBuffer);
+      }
+      return pendingBuffer;
+    }
+
+    function disposeCue(sound) {
+      if (!cueSounds.delete(sound)) return;
+      sound.clip.onended = null;
+      try { sound.clip.stop(); } catch {}
+      sound.clip.disconnect();
+      sound.gain.disconnect();
+    }
+
+    function playSynthCue(name, level) {
+      const tones = SYNTH_CUES[name];
+      if (!tones || !context || typeof context.createOscillator !== 'function') return false;
+      const start = context.currentTime;
+      for (const [freq, offset, dur, amp] of tones) {
+        const osc = context.createOscillator();
+        const gain = context.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start + offset);
+        const peak = Math.max(0.0002, level * amp * 0.45);
+        gain.gain.setValueAtTime(0.0001, start + offset);
+        gain.gain.exponentialRampToValueAtTime(peak, start + offset + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + dur);
+        osc.connect(gain).connect(context.destination);
+        const sound = { clip: osc, gain };
+        cueSounds.add(sound);
+        osc.onended = () => disposeCue(sound);
+        osc.start(start + offset);
+        osc.stop(start + offset + dur + 0.01);
+      }
+      return true;
+    }
+
+    async function playCue(name) {
+      if (!Object.hasOwn(CUE_SOUND_URLS, name) || deafened || sfxScale() <= 0 || !Audio || disposed) return false;
+      const requestedAt = performance.now();
+      const session = markSession;
+      if (context?.state !== 'running') {
+        if (navigator.userActivation && !navigator.userActivation.isActive) return false;
+        if (!await resumeAudio() || session !== markSession || disposed) return false;
+      }
+      const buffer = await loadCueSound(name);
+      const level = sfxScale();
+      if (deafened || level <= 0 || session !== markSession || disposed || performance.now() - requestedAt > 1000) return false;
+      if (!buffer) return playSynthCue(name, level);
+      const clip = context.createBufferSource();
+      clip.buffer = buffer;
+      const gain = context.createGain();
+      gain.gain.value = level;
+      clip.connect(gain).connect(context.destination);
+      const sound = { clip, gain };
+      cueSounds.add(sound);
+      clip.onended = () => disposeCue(sound);
       clip.start();
       return true;
     }
@@ -710,7 +809,9 @@
       if (Array.isArray(servers)) iceServers = servers;
       if (id !== identity) {
         markSession++;
-        for (const sound of markSounds) disposeMark(sound);
+        for (const sound of cueSounds) disposeCue(sound);
+      cueBuffers.clear();
+      for (const sound of markSounds) disposeMark(sound);
         for (const peer of peers.values()) dropPeer(peer);
         if (identity) {
           members.clear();
@@ -794,6 +895,7 @@
       if (time - lastUpdate < 0.03) return;
       lastUpdate = time;
       if (deafened) {
+        for (const sound of cueSounds) disposeCue(sound);
         for (const sound of markSounds) {
           sound.volume.gain.cancelScheduledValues(time);
           sound.volume.gain.setValueAtTime(0, time);
@@ -839,6 +941,7 @@
       if (!context) return;
       const time = context.currentTime;
       if (deafened) {
+        for (const sound of cueSounds) disposeCue(sound);
         for (const sound of markSounds) {
           sound.volume.gain.cancelScheduledValues(time);
           sound.volume.gain.setValueAtTime(0, time);
@@ -901,6 +1004,8 @@
       if (disposed) return;
       disposed = true;
       identity = '';
+      for (const sound of cueSounds) disposeCue(sound);
+      cueBuffers.clear();
       for (const sound of markSounds) disposeMark(sound);
       for (const peer of peers.values()) dropPeer(peer);
       stopInput();
@@ -918,11 +1023,16 @@
     window.addEventListener('pagehide', close);
 
     function updatePeerVolumes() {
+      if (!context) return;
       for (const peer of peers.values()) {
         if (peer.audio) peer.audio.userGain.gain.setTargetAtTime(getPeerVolume(peer.id),context.currentTime,0.015);
       }
       for (const sound of markSounds) {
         sound.userGain.gain.setValueAtTime(markVolume(sound.playerId), context.currentTime);
+      }
+      const cueLevel = sfxScale();
+      for (const sound of cueSounds) {
+        sound.gain.gain.setTargetAtTime(cueLevel, context.currentTime, 0.015);
       }
     }
     return {
@@ -933,7 +1043,7 @@
       setOutputDevice,
       supportsIPPrivacy: true,
       supportsOutputDevice: typeof Audio === 'function' && typeof Audio.prototype?.setSinkId === 'function',
-      setIdentity, setPeers, handleSignal, handlePcm, setForceRelay, setMode, setMuted, setPtt, resumeAudio, playMark, updateSpatial, updatePeerVolumes, close,
+      setIdentity, setPeers, handleSignal, handlePcm, setForceRelay, setMode, setMuted, setPtt, resumeAudio, playMark, playCue, updateSpatial, updatePeerVolumes, close,
       localLevel: () => {
         const track = streamTrack();
         return track?.enabled && !track.muted ? localMeter?.level() || 0 : 0;

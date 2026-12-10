@@ -28,3 +28,6 @@ AGENTS.md
 # OS / Editor
 .DS_Store
 Thumbs.db
+
+# Optional locally supplied third-party voice cue MP3s (not redistributed in public repo)
+assets/audio/kook-*.mp3

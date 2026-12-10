@@ -32,7 +32,7 @@
     try { saved = JSON.parse(localStorage.getItem(STORAGE)); } catch {}
     const keys = {};
     const used = new Set();
-    const previous = saved?.version === 3 ? null : saved?.version === 2 ? previousKeys : legacyKeys;
+    const previous = saved?.version >= 3 ? null : saved?.version === 2 ? previousKeys : legacyKeys;
     for (const action of Object.keys(actions)) {
       const code = control(saved?.keys?.[action]);
       if (!validBinding(action, code) || used.has(code) || code === previous?.[action]) continue;
@@ -60,8 +60,10 @@
       visuals.resolution = 'legacy';
       visuals.renderScale = legacyScale;
     }
+    const legacyMatchDefault = ((!saved?.version || saved.version < 4) && saved?.matchVolume === 65)
+      || (saved?.version === 4 && saved?.matchVolume === 15);
     return {
-      version: 3,
+      version: 5,
       showFps: saved?.showFps === true,
       noiseSuppression: saved?.noiseSuppression !== false,
       spatialAudio: saved?.spatialAudio !== false,
@@ -72,7 +74,9 @@
       frameLimit: frameLimits.includes(saved?.frameLimit) ? saved.frameLimit : 144,
       keys: Object.freeze(keys),
       visuals: Object.freeze(visuals),
-      matchVolume: cap(saved?.matchVolume, 0, 100, 65),
+      // Previous defaults (65% before v4, 15% in v4) were also serialized on unrelated setting changes.
+      matchVolume: cap(legacyMatchDefault ? undefined : saved?.matchVolume, 0, 100, 10),
+      sfxVolume: cap(saved?.sfxVolume, 0, 100, 10),
       mouseSensitivity: cap(saved?.mouseSensitivity, .25, 2.5, 1),
       screenBandwidthMbps: cap(saved?.screenBandwidthMbps, 7.5, 100, 15),
       screenBitrateMbps: cap(saved?.screenBitrateMbps, 1.5, 10, 2.5),
@@ -98,6 +102,7 @@
   const bindingStatus = $('settings-binding-status');
   const saveStatus = $('settings-save-status');
   const matchVolume = $('settings-match-volume');
+  const sfxVolume = $('settings-sfx-volume');
   const sensitivity = $('settings-sensitivity');
   const screenBandwidth = $('screen-share-bandwidth');
   const screenBitrate = $('screen-share-bitrate');
@@ -407,6 +412,12 @@
   function updateVolumes() {
     matchVolume.value = state.matchVolume;
     $('settings-match-value').textContent = state.matchVolume + '%';
+    if (sfxVolume) {
+      sfxVolume.value = state.sfxVolume;
+      const sfxOut = $('settings-sfx-value');
+      if (sfxOut) sfxOut.textContent = state.sfxVolume + '%';
+      fillRange(sfxVolume);
+    }
     sensitivity.value = state.mouseSensitivity;
     $('settings-sensitivity-value').textContent = state.mouseSensitivity.toFixed(2) + '×';
     fillRange(matchVolume);
@@ -424,6 +435,10 @@
   }
   matchVolume.addEventListener('input', () => {
     update({ matchVolume: +matchVolume.value });
+    updateVolumes();
+  });
+  sfxVolume?.addEventListener('input', () => {
+    update({ sfxVolume: +sfxVolume.value });
     updateVolumes();
   });
   sensitivity.addEventListener('input', () => {
@@ -882,6 +897,7 @@
   }
   openButton.addEventListener('click', event => open(event.detail > 0 ? $('game') : openButton));
   $('hud-settings').addEventListener('click', () => open($('game')));
+  $('action-settings')?.addEventListener('click', () => open($('game')));
   $('settings-fullscreen').addEventListener('click', () => {
     dialog.close();
     $('immersive').click();

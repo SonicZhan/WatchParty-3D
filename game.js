@@ -517,8 +517,12 @@
   const feelEnabled = () => !(reducedMotion && reducedMotion.matches);
   const moveAudio = (() => {
     let ctx = null, noise = null;
+    function sfxScale() {
+      const value = window.cinemaSettings?.get().sfxVolume;
+      return Math.max(0, Math.min(1, (Number.isFinite(value) ? value : 10) / 100));
+    }
     function ready() {
-      if (window.cinemaSettings?.get().deafened) return null;
+      if (sfxScale() <= 0 || window.cinemaSettings?.get().deafened) return null;
       const AudioCtor = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtor) return null;
       if (!ctx) {
@@ -545,7 +549,7 @@
         filter.type = 'lowpass';
         filter.frequency.value = (crouch ? 240 : sprint ? 420 : 340) * (side ? 1.06 : 0.94);
         const g = audio.createGain();
-        const peak = crouch ? 0.028 : sprint ? 0.085 : 0.055;
+        const peak = Math.max(0.0002, (crouch ? 0.028 : sprint ? 0.085 : 0.055) * sfxScale());
         g.gain.setValueAtTime(0.0001, t);
         g.gain.exponentialRampToValueAtTime(peak, t + 0.008);
         g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -563,7 +567,7 @@
         osc.frequency.setValueAtTime(135, t);
         osc.frequency.exponentialRampToValueAtTime(240, t + 0.065);
         g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(0.042, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.042 * sfxScale()), t + 0.012);
         g.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
         osc.connect(g).connect(audio.destination);
         osc.start(t);
@@ -573,7 +577,7 @@
         const audio = ready();
         if (!audio) return;
         const t = audio.currentTime;
-        const amp = 0.045 + 0.095 * clamp(impact, 0, 1);
+        const amp = Math.max(0.0002, (0.045 + 0.095 * clamp(impact, 0, 1)) * sfxScale());
         const osc = audio.createOscillator();
         const og = audio.createGain();
         osc.type = 'sine';
@@ -592,7 +596,7 @@
         lp.frequency.value = 260 + 180 * impact;
         const ng = audio.createGain();
         ng.gain.setValueAtTime(0.0001, t);
-        ng.gain.exponentialRampToValueAtTime(amp * 0.65, t + 0.008);
+        ng.gain.exponentialRampToValueAtTime(Math.max(0.0002, amp * 0.65), t + 0.008);
         ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
         src.connect(lp).connect(ng).connect(audio.destination);
         src.start(t);

@@ -4,6 +4,24 @@
 
 ---
 
+## [v1.2.4] - 2026-12-10
+
+### 新增 / Added
+- **设置页新增「关于」分类与 GitHub 项目入口**（`index.html`、`room-ui.css`）：
+  - 在设置弹窗左侧分类栏新增「关于」标签页，展示项目简介与 GitHub 开源仓库直达链接（`https://github.com/SonicZhan/WatchParty-3D`），并微调桌面端侧栏间距以容纳六项分类。
+- **全屏紧凑按键提示与语音/进场提示音**（`index.html`、`room.css`、`room-ui.css`、`settings.js`、`voice.js`、`room-client.js`、`server/room.mjs`）：
+  - 在全屏观赛（含鼠标锁定模式）下保持右下角按键提示可见，收紧排版间距并新增 `F2 设置` 提示按钮（支持点击打开设置）；
+  - 新增仅自己可见的开关麦提示音（兼容自由麦开/闭麦与按住说话起/停麦）及入房/新观众进场提示音，内置原创 Web Audio 合成提示音并支持挂载自定义 `assets/audio/kook-*.mp3` 音频文件覆盖。
+- **设置页新增独立音效音量调节**（`index.html`、`room-ui.css`、`settings.js`、`voice.js`、`room-client.js`、`game.js`）：
+  - 在「设置 → 声音」新增「音效音量」滑条（默认 `10%`），统一控制语音开关麦/进场提示音、标点提示音以及角色脚步/起跳/落地音效。
+
+### 优化与修复 / Fixed & Improved
+- **调整默认直播音量为 10%**（`settings.js`、`index.html`、`watch-controls.js`、`huya-source.js`、`watch-sync.js`）：
+  - 将默认比赛/直播音量下调至 `10%`，同步更新设置页默认滑条与各播放器/屏幕共享兜底音量；
+  - 将本地设置版本升级至 `v5`，自动将旧版未修改的默认直播音量（`65%` / `15%`）迁移至 `10%`，同时保留用户此前手动调整过的自定义音量。
+
+---
+
 ## [v1.2.3] - 2026-12-09
 
 ### 新增 / Added

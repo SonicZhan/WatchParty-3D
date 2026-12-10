@@ -233,7 +233,7 @@ body:has(#settings-dialog[open]) #stage > :not(#game,#broadcast-layer,#settings-
 #settings-dialog::backdrop { background:rgba(16,6,3,.16); }
 #settings-dialog :where(button,select,input) { font:inherit; }
 #settings-dialog button { cursor:pointer; }
-#settings-dialog :is(button,input,select):focus-visible {
+#settings-dialog :is(a,button,input,select):focus-visible {
   outline:3px solid var(--focus);
   outline-offset:3px;
 }
@@ -308,14 +308,14 @@ body:has(#settings-dialog[open]) #stage > :not(#game,#broadcast-layer,#settings-
 .settings-layout { display:contents; }
 .settings-tabs {
   position:absolute;
-  top:calc(210 * var(--u));
+  top:calc(198 * var(--u));
   left:calc(33 * var(--u));
   display:grid;
   width:calc(237 * var(--u));
-  gap:calc(10 * var(--u));
+  gap:calc(8 * var(--u));
 }
 .settings-tabs button {
-  min-height:calc(64 * var(--u));
+  min-height:calc(60 * var(--u));
   padding:0 calc(26 * var(--u));
   border:0;
   color:var(--ink);
@@ -586,9 +586,9 @@ body:has(#settings-dialog[open]) #stage > :not(#game,#broadcast-layer,#settings-
 @media (min-width:851px) and (min-height:511px) {
   #settings-audio .settings-group + .settings-group { display:flow-root; margin-top:0; }
   .settings-tabs button, #settings-audio :is(.settings-label,h3) { position:relative; }
-  .settings-tabs button:not(#settings-tab-visuals):not(#settings-tab-screen) span,#settings-audio :is(.settings-range-setting label,h3) span,
+  .settings-tabs button:not(#settings-tab-visuals):not(#settings-tab-screen):not(#settings-tab-about) span,#settings-audio :is(.settings-range-setting label:has(.settings-print),h3) span,
   #settings-done .uiverse-push-face > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-  .settings-tabs button:not(#settings-tab-visuals):not(#settings-tab-screen)::before {
+  .settings-tabs button:not(#settings-tab-visuals):not(#settings-tab-screen):not(#settings-tab-about)::before {
     content:""; position:absolute; left:calc(23 * var(--u)); top:50%; transform:translateY(-50%);
     width:calc(var(--glyph-width) * var(--u)); height:calc(var(--glyph-height) * var(--u));
     background:currentColor; mask:var(--glyph-url) center/100% 100% no-repeat;
@@ -727,13 +727,14 @@ body > header, body > footer { display:none; }
 #stage > .views, #stage > #immersive, #stage > #fullscreen-settings, #stage > .play-keys, #stage > .readout, #stage > .pose-actions { display:none !important; }
 #stage #room-roster #room-bar { position:static; display:flex; flex-wrap:wrap; padding:8px 0; border:0; background:none; color:inherit; }
 #room-roster #room-people { display:none; }
-#stage:not(.focused) .actions { position:absolute; right:24px; bottom:18px; display:flex; gap:12px; }
-#stage:not(.focused) .actions button { min-height:0; border:0; padding:3px 0; background:transparent; color:#dedad5; font:400 11px/1.2 'Microsoft YaHei UI',system-ui,sans-serif; opacity:.68; }
+#stage:not(.focused) .actions { position:absolute; right:18px; bottom:14px; display:flex; align-items:center; gap:8px; z-index:4; }
+#stage.locked:not(.focused) .actions { display:flex; pointer-events:none; }
+#stage:not(.focused) .actions button { min-height:0; border:0; gap:3px; padding:2px 0; background:transparent; color:#dedad5; font:400 11px/1.2 'Microsoft YaHei UI',system-ui,sans-serif; opacity:.72; text-shadow:0 1px 3px rgba(0,0,0,.78); }
 #stage:not(.focused) .actions button:hover, #stage:not(.focused) .actions button:focus-visible { opacity:1; }
-#stage:not(.focused) .actions kbd { border:0; padding:0; margin-right:4px; background:none; color:#f0ece4; font:italic 13px Georgia,serif; }
+#stage:not(.focused) .actions kbd { min-width:0; border:0; padding:0; margin:0; background:none; color:#f0ece4; font:italic 12.5px Georgia,serif; }
 #stage:not(.focused) #choose-seat { display:none; }
 #settings-fullscreen { position:absolute; right:24px; top:20px; z-index:2; }
-@media (max-width:650px) { #cinema-hud { right:8px; top:8px; gap:12px; } #stage:not(.focused) .actions { right:8px; bottom:8px; gap:7px; } #stage:not(.focused) .actions button { font-size:10px; } }
+@media (max-width:650px) { #cinema-hud { right:8px; top:8px; gap:12px; } #stage:not(.focused) .actions { right:8px; bottom:8px; gap:6px; } #stage:not(.focused) .actions button { font-size:10px; } }
 @media (prefers-reduced-motion:reduce) { #cinema-hud > button { transition:none; } }
 
 /* Dark dialogs match the cinema HUD without altering the in-world ticket. */
@@ -940,6 +941,86 @@ body > header, body > footer { display:none; }
 #screen-share-message, #screen-share-auth-badge { font-size:12.5px; min-height:16px; }
 @media (max-width:850px), (max-height:510px) {
   #settings-screen { padding:8px 0; }
+}
+
+/* About tab matches dark cinema ticket styling. */
+#settings-about { padding:2px calc(22 * var(--u)) 12px; }
+#settings-about[hidden] { display:none; }
+.settings-about-card {
+  padding:calc(22 * var(--u)) calc(24 * var(--u));
+  border:1px solid #ffffff26;
+  border-radius:6px;
+  background:#242322d8;
+  display:grid;
+  gap:calc(16 * var(--u));
+}
+.settings-about-head {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:10px 14px;
+}
+#settings-about .settings-about-head h3 {
+  font-size:clamp(22px,calc(36 * var(--u)),36px);
+  color:var(--ink);
+}
+.settings-about-badge {
+  display:inline-flex;
+  align-items:center;
+  padding:3px 10px;
+  border:1px solid #c16753;
+  border-radius:99px;
+  background:#861218cc;
+  color:#fff1df;
+  font-size:12.5px;
+  font-weight:700;
+  line-height:1.3;
+}
+.settings-about-desc {
+  color:var(--quiet);
+  font-size:max(14px,calc(18 * var(--u)));
+  line-height:1.65;
+}
+.settings-about-repo {
+  display:grid;
+  gap:8px;
+  padding-top:calc(14 * var(--u));
+  border-top:1px solid #ffffff1f;
+}
+.settings-about-label {
+  font-size:13px;
+  font-weight:700;
+  color:#d8c4b2;
+}
+.settings-about-link {
+  display:inline-flex;
+  align-items:center;
+  gap:10px;
+  width:fit-content;
+  max-width:100%;
+  padding:10px 16px;
+  border:1px solid #d5b5a580;
+  border-radius:6px;
+  background:linear-gradient(105deg,#2f2625,#241f1e);
+  color:#fff1df;
+  font-size:clamp(14px,calc(18 * var(--u)),18px);
+  font-weight:700;
+  text-decoration:none;
+  word-break:break-all;
+  transition:background .15s ease,border-color .15s ease,color .15s ease;
+}
+.settings-about-link:hover {
+  background:linear-gradient(105deg,#a51a13,#7c100c);
+  border-color:#d5a695;
+  color:#fff7ee;
+}
+.settings-about-link svg { flex:0 0 auto; }
+@media (prefers-reduced-motion:reduce) {
+  .settings-about-link { transition:none; }
+}
+@media (max-width:850px), (max-height:510px) {
+  #settings-about { padding:4px 0 12px; }
+  .settings-about-card { padding:14px; gap:12px; }
 }
 
 /* Optical twin-circle binocular view overlay (non-interactive, smooth opacity driven by zoom). */

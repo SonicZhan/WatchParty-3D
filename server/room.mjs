@@ -142,12 +142,13 @@ if (!Array.isArray(iceServers) || iceServers.some(s => !s || ![s.urls].flat().ev
 const files = new Set(['index.html','room.css','room-ui.css','avatar.js','auditorium.js','lounge.js','programme-clock.js',
   'watch-sync.js','watch-controls.js','screen-share.js','huya-source.html','huya-source.js','huya-programme.js','huya-danmu.js','bili-programme.js','bili-commentary.js','bili-advent.js',
   'vendor/hls-1.6.13.min.js','vendor/HLS-LICENSE.txt','vendor/flv-1.6.2.min.js','vendor/FLV-LICENSE.txt','pgl-playlist.js','settings.js','pings.js','assets/audio/codex-complete.wav',
+  'assets/audio/kook-mic-on.mp3','assets/audio/kook-mic-off.mp3','assets/audio/kook-ptt-start.mp3','assets/audio/kook-ptt-end.mp3','assets/audio/kook-user-join.mp3',
   'anime-ui.js','vendor/anime-waapi-4.5.0.js','vendor/ANIMEJS-LICENSE.md','vendor/uiverse/README.md','vendor/uiverse/LICENSE',
   ...['paper.webp','title.png','headset.png','match.png','members.png','controls.png','team.png','audio.png','done.png'].map(name=>'vendor/ticket/'+name),
   'spectator-props.js','spectator-editor.js','movement.js','gear-model.js','assets/gear/README.md','assets/gear/top-hat.json','assets/gear/sunglasses.json','cinema-visuals.js','ticket-model.js','inventory.js','inventory.css','broadcast.js','game.js','seat-navigation.js','speech.js','room-client.js','peers.js','voice.js','voice-worklet.js','noise.js','room-chat.js','room-chat.css','vendor/noise/rnnoise.wasm','vendor/noise/workletProcessor.js','vendor/noise/LICENSE','vendor/noise/SHIGUREDO-LICENSE.txt','vendor/noise/RNNOISE-LICENSE.txt','vendor/uiverse/CHAT-LICENSE','vendor/three.min.js']);
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8',
   '.md':'text/plain; charset=utf-8','.txt':'text/plain; charset=utf-8','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg',
-  '.mjs':'text/javascript; charset=utf-8','.bin':'application/octet-stream','.json':'application/json; charset=utf-8','.wav':'audio/wav','.wasm':'application/wasm'};
+  '.mjs':'text/javascript; charset=utf-8','.bin':'application/octet-stream','.json':'application/json; charset=utf-8','.wav':'audio/wav','.mp3':'audio/mpeg','.wasm':'application/wasm'};
 const validColor = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 const sessions = new Map(), attempts = new Map(), members = new Map(), occupied = new Map();
 const sessionSeconds=Number(process.env.ROOM_SESSION_SECONDS||43200);

@@ -33,7 +33,7 @@
   } = {}) {
     const video = document.createElement('video');
     video.muted = true;
-    video.volume = 0.65;
+    video.volume = 0.10;
     video.playsInline = true;
     video.preload = 'auto';
     const clockSamples = [];

@@ -75,6 +75,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   let designTimer, nextDesignAt=0, pendingDesign;
   let connectionEpoch = 0, authEpoch = 0, lastPositionedAt = 0, lastRoster = '', listening = false;
   let micStatus = {mode: 'off'};
+  let joinedCuePlayed = false, pttPressed = false, heldTalk = null;
   const skipMic = el('room-skip-mic');
   const micGuide = el('room-mic-guide'), micGuideSub = el('room-mic-guide-sub');
   const skipMicLock = el('room-skip-mic-lock'), skipMicCountdown = el('room-skip-mic-countdown');
@@ -348,6 +349,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   const voice = createRoomVoice({
     plan, sendSignal: signal => send({type:'voice-signal', ...signal}),
     getPeerVolume:id=>(settings?.peerVolume(peers.get(id)?.voiceKey || id) ?? 100)/100,
+    getSfxVolume: () => (settings?.get().sfxVolume ?? 10) / 100,
     sendFallback: data => send({type:'voice-fallback', ...data}),
     sendPcm(to, pcm) {
       if (!selfId || socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 24000) return false;
@@ -505,6 +507,8 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     nextDesignAt=0;
     selfId = '';
     lastMicOpen = null;
+    pttPressed = false;
+    heldTalk = null;
     voice.setPtt(false);
     voice.setPeers([]);
     voice.setIdentity('');
@@ -906,6 +910,10 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       status('');
       dialog.close();
       el('game').focus({preventScroll:true});
+      if (!joinedCuePlayed) {
+        joinedCuePlayed = true;
+        voice.playCue?.('join');
+      }
       return;
     }
     if (!selfId) return;
@@ -921,6 +929,8 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     }
     if (m.type === 'kicked') {
       intent = false;
+      joinedCuePlayed = false;
+      pttPressed = false;
       connectionEpoch++;
       clearAutoRoom(roomInfo?.roomId);
       try { if (roomInfo?.roomId) sessionStorage.removeItem('cinema-joined-' + roomInfo.roomId); } catch {}
@@ -935,6 +945,10 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     }
     if (m.type === 'admin-mute') {
       if (m.muted) {
+        if (pttPressed || (micStatus.mode === 'open' && !micStatus.muted)) {
+          pttPressed = false;
+          voice.playCue?.('mic-off');
+        }
         voice.setMode('off');
         notify('房主已将你的麦克风静音');
       } else {
@@ -986,6 +1000,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
       audience.add(m.peer);
       syncPeers();
       notify(m.peer.name + ' 进入了影厅');
+      voice.playCue?.('join');
     } else if (m.type === 'peer-leave') {
       audience.remove(m.id);
       peers.delete(m.id);
@@ -1099,13 +1114,15 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         if (token !== connectionEpoch) return;
         if (!info.authenticated) {
           intent = false;
+          joinedCuePlayed = false;
+          pttPressed = false;
           voice.setMode('off');
           status('请重新输入房间密码。');
           show();
           return;
         }
         if (info.count >= info.capacity) {
-          intent = false; voice.setMode('off'); status('房间已满，请稍后再试。'); show(); return;
+          intent = false; joinedCuePlayed = false; pttPressed = false; voice.setMode('off'); status('房间已满，请稍后再试。'); show(); return;
         }
       } catch { /* The host can be restarting. */ }
       if (intent && token === connectionEpoch) timer = setTimeout(connect, Math.min(10000, 450 * 2 ** Math.min(5,retry++)));
@@ -1208,7 +1225,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     const leaveBtn = el('leave-room');
     if (leaveBtn.disabled) return;
     leaveBtn.disabled = true;
-    intent=false; authEpoch++; connectionEpoch++;
+    intent=false; joinedCuePlayed = false; pttPressed = false; authEpoch++; connectionEpoch++;
     clearAutoRoom(roomInfo?.roomId);
     try {sessionStorage.removeItem('cinema-joined-'+roomInfo?.roomId);} catch {}
     syncCancelAutoLoginButton();
@@ -1248,10 +1265,13 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   mode.onchange=async () => {
     const selected = mode.value;
     const revision = ++modeRevision;
+    const wasOpenActive = micStatus.mode === 'open' && !micStatus.muted;
     releaseTalk();
     const ready = await voice.setMode(selected, {requestMicrophone:selected === 'ptt'});
-    if (revision === modeRevision && selfId && roomInfo) {
-      saveMicChoice(roomInfo.roomId, ready ? selected : 'off');
+    if (revision === modeRevision && selfId) {
+      if (ready && selected === 'open' && !wasOpenActive) voice.playCue?.('mic-on');
+      else if (wasOpenActive && selected !== 'open') voice.playCue?.('mic-off');
+      if (roomInfo) saveMicChoice(roomInfo.roomId, ready ? selected : 'off');
     }
   };
   relayInput.onchange = () => { manualRelay=relayInput.checked; voice.setForceRelay(manualRelay); };
@@ -1300,26 +1320,33 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     }
     if (micStatus.mode !== 'open' || micStatus.muted !== muted) return;
     if (roomInfo) saveMicChoice(roomInfo.roomId, muted ? 'open-muted' : 'open');
+    voice.playCue?.(muted ? 'mic-off' : 'mic-on');
     onMicFeedback?.();
     if (document.pointerLockElement === el('game')) notify(muted ? '麦克风已关闭' : '麦克风已开');
   }
   toggleMic?.addEventListener('click', toggleOpenMic);
   talkButton.addEventListener('click', toggleOpenMic);
+  function setPttPressed(pressed) {
+    const next = Boolean(pressed && selfId && micStatus.mode === 'ptt');
+    if (next === pttPressed) return;
+    pttPressed = next;
+    voice.setPtt(next);
+    voice.playCue?.(next ? 'ptt-start' : 'ptt-end');
+  }
   for (const button of [ptt, talkButton]) {
     button.addEventListener('pointerdown', e => {
       if (!selfId || micStatus.mode !== 'ptt') return;
       e.preventDefault();
       button.setPointerCapture(e.pointerId);
-      voice.setPtt(true);
+      setPttPressed(true);
     });
     for (const event of ['lostpointercapture', 'pointercancel', 'pointerup']) {
-      button.addEventListener(event, () => { if (selfId && micStatus.mode === 'ptt') voice.setPtt(false); });
+      button.addEventListener(event, () => { if (selfId && micStatus.mode === 'ptt') setPttPressed(false); });
     }
   }
-  let heldTalk=null;
   function releaseTalk() {
     heldTalk=null;
-    voice.setPtt(false);
+    setPttPressed(false);
   }
   window.addEventListener('keydown',e=>{
     const talk=settings?.key('talk')||'KeyV';
@@ -1339,7 +1366,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     } else if (isTalk && micStatus.mode === 'ptt') {
       if (voiceSelectShortcut) e.preventDefault();
       heldTalk=e.code;
-      voice.setPtt(true);
+      if (!e.repeat) setPttPressed(true);
     }
   });
   window.addEventListener('keyup',e=>{if(e.code===heldTalk)releaseTalk();});

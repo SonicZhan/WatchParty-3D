@@ -9,7 +9,7 @@ function createWatchControls(room, officialFrame, broadcast = null, syncedVideo 
   const playerUrl = new URL(officialFrame.dataset.src, document.baseURI);
   let channel, customStream = null, customSignature = '', dvrState, directAudible = false, muted = true;
   let screenShareActive = false, savedChannel = null, savedCustom = null;
-  let matchVolume = window.cinemaSettings?.get().matchVolume ?? 65;
+  let matchVolume = window.cinemaSettings?.get().matchVolume ?? 10;
   function send(type, data = {}) {
     officialFrame.contentWindow?.postMessage({type,...data},location.origin);
   }

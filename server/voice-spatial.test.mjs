@@ -374,3 +374,229 @@ test('KOOK-mode spatial toggle, deafen mute, and microphone deviceId constraint'
     voice.close();
   }
 });
+
+test('local KOOK cue sounds route only to destination, cache buffers, respect deafen, and clean up', async () => {
+  const buffers = [];
+  const fetched = [];
+  let context;
+  function parameter(value = 0) {
+    return {
+      value,
+      cancelScheduledValues() {},
+      setValueAtTime(next) { this.value = next; },
+      setTargetAtTime(next) { this.value = next; },
+    };
+  }
+  function node(params = {}) {
+    return {
+      ...params,
+      outputs: [],
+      connect(output) { this.outputs.push(output); return output; },
+      disconnect() { this.outputs.length = 0; },
+    };
+  }
+  class AudioContext {
+    constructor() { context = this; }
+    state = 'running';
+    currentTime = 0;
+    destination = node();
+    resume() { this.state = 'running'; return Promise.resolve(); }
+    close() { this.state = 'closed'; return Promise.resolve(); }
+    addEventListener() {}
+    createGain() { return node({ gain: parameter(1) }); }
+    createBiquadFilter() { return node({ frequency: parameter() }); }
+    createStereoPanner() { return node({ pan: parameter() }); }
+    createMediaStreamSource() { return node(); }
+    createBuffer(channels, samples) { return { getChannelData: () => new Float32Array(samples) }; }
+    createBufferSource() {
+      const clip = node({
+        start() { this.started = true; },
+        stop() { this.started = false; },
+      });
+      buffers.push(clip);
+      return clip;
+    }
+    decodeAudioData(bytes) { return Promise.resolve({ bytes }); }
+  }
+  class RTCPeerConnection {
+    getTransceivers() { return []; }
+    close() {}
+  }
+  const window = { AudioContext, RTCPeerConnection, addEventListener() {}, removeEventListener() {} };
+  runInNewContext(script, {
+    window, RTCPeerConnection, ArrayBuffer, Map, Set, URL, performance, setTimeout, clearTimeout,
+    navigator: { userActivation: { isActive: true } },
+    MediaStream: class {},
+    document: {
+      currentScript: { src: 'https://room.example/voice.js' },
+      createElement: () => ({ play: async () => {}, pause() {} }),
+    },
+    fetch: async url => {
+      fetched.push(url.href);
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+    },
+    createSpeechMeter: () => ({ input: node(), output: node(), reset() {}, disconnect() {} }),
+  });
+
+  let sfxVolume = 1;
+  const voice = window.createRoomVoice({ sendFallback() {}, getSfxVolume: () => sfxVolume });
+  try {
+    voice.setIdentity('local');
+    const cues = [
+      ['mic-on', 'https://room.example/assets/audio/kook-mic-on.mp3'],
+      ['mic-off', 'https://room.example/assets/audio/kook-mic-off.mp3'],
+      ['ptt-start', 'https://room.example/assets/audio/kook-ptt-start.mp3'],
+      ['ptt-end', 'https://room.example/assets/audio/kook-ptt-end.mp3'],
+      ['join', 'https://room.example/assets/audio/kook-user-join.mp3'],
+    ];
+    for (const [name, expectedUrl] of cues) {
+      assert.equal(await voice.playCue(name), true);
+      assert.equal(fetched.at(-1), expectedUrl);
+      const clip = buffers.at(-1);
+      assert.equal(clip.started, true);
+      const [gain] = clip.outputs;
+      assert.equal(gain.gain.value, 1);
+      assert.equal(gain.outputs[0], context.destination);
+      clip.onended();
+      assert.deepEqual(clip.outputs, []);
+      assert.deepEqual(gain.outputs, []);
+    }
+
+    // Second play reuses cached decoded buffer without another fetch
+    const countBeforeRepeat = fetched.length;
+    assert.equal(await voice.playCue('mic-on'), true);
+    assert.equal(fetched.length, countBeforeRepeat);
+    assert.equal(await voice.playCue('unknown-cue'), false);
+
+    // Custom sfxVolume scales cue gain, updates active cue gain, and scales mark sound
+    sfxVolume = 0.1;
+    voice.updatePeerVolumes();
+    assert.equal(buffers.at(-1).outputs[0].gain.value, 0.1);
+    assert.equal(await voice.playCue('mic-off'), true);
+    assert.equal(buffers.at(-1).outputs[0].gain.value, 0.1);
+
+    voice.updateSpatial({ x: 0, y: 1, z: 0 });
+    assert.equal(await voice.playMark({ x: 1, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, 'local'), true);
+    assert.equal(buffers.at(-1).outputs[0].outputs[0].gain.value, 0.1);
+
+    // sfxVolume = 0 suppresses both cues and marks
+    sfxVolume = 0;
+    assert.equal(await voice.playCue('join'), false);
+    assert.equal(await voice.playMark({ x: 1, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, 'local'), false);
+    sfxVolume = 0.1;
+
+    // Deafen disposes active cue and blocks new cues until un-deafened
+    const activeClip = buffers.find(clip => clip.started);
+    voice.setDeafened(true);
+    assert.equal(activeClip.started, false);
+    assert.deepEqual(activeClip.outputs, []);
+    assert.equal(await voice.playCue('join'), false);
+
+    voice.setDeafened(false);
+    assert.equal(await voice.playCue('join'), true);
+  } finally {
+    voice.close();
+  }
+  assert.equal(buffers.at(-1).started, false);
+  assert.deepEqual(buffers.at(-1).outputs, []);
+});
+
+test('playCue falls back to synthesized Web Audio cues on 404 and caches misses', async () => {
+  const oscillators = [];
+  const fetched = [];
+  let context;
+  function parameter(value = 0) {
+    return {
+      value,
+      cancelScheduledValues() {},
+      setValueAtTime(next) { this.value = next; },
+      setTargetAtTime(next) { this.value = next; },
+      exponentialRampToValueAtTime(next) { this.value = next; },
+    };
+  }
+  function node(params = {}) {
+    return {
+      ...params,
+      outputs: [],
+      connect(output) { this.outputs.push(output); return output; },
+      disconnect() { this.outputs.length = 0; },
+    };
+  }
+  class AudioContext {
+    constructor() { context = this; }
+    state = 'running';
+    currentTime = 0;
+    destination = node();
+    resume() { this.state = 'running'; return Promise.resolve(); }
+    close() { this.state = 'closed'; return Promise.resolve(); }
+    addEventListener() {}
+    createGain() { return node({ gain: parameter(1) }); }
+    createBiquadFilter() { return node({ frequency: parameter() }); }
+    createStereoPanner() { return node({ pan: parameter() }); }
+    createMediaStreamSource() { return node(); }
+    createOscillator() {
+      const osc = node({
+        frequency: parameter(440),
+        start() { this.started = true; },
+        stop(when) { if (when === undefined || when <= context.currentTime) this.started = false; else this.stopAt = when; },
+      });
+      oscillators.push(osc);
+      return osc;
+    }
+    createBuffer(channels, samples) { return { getChannelData: () => new Float32Array(samples) }; }
+    createBufferSource() { return node({ start() {}, stop() {} }); }
+    decodeAudioData(bytes) { return Promise.resolve({ bytes }); }
+  }
+  class RTCPeerConnection {
+    getTransceivers() { return []; }
+    close() {}
+  }
+  const window = { AudioContext, RTCPeerConnection, addEventListener() {}, removeEventListener() {} };
+  runInNewContext(script, {
+    window, RTCPeerConnection, ArrayBuffer, Map, Set, URL, performance, setTimeout, clearTimeout,
+    navigator: { userActivation: { isActive: true } },
+    MediaStream: class {},
+    document: {
+      currentScript: { src: 'https://room.example/voice.js' },
+      createElement: () => ({ play: async () => {}, pause() {} }),
+    },
+    fetch: async url => {
+      fetched.push(url.href);
+      return { ok: false, status: 404 };
+    },
+    createSpeechMeter: () => ({ input: node(), output: node(), reset() {}, disconnect() {} }),
+  });
+
+  let sfxVolume = 0.25;
+  const cueFetches = () => fetched.filter(url => url.includes('kook-'));
+  const voice = window.createRoomVoice({ sendFallback() {}, getSfxVolume: () => sfxVolume });
+  try {
+    voice.setIdentity('local');
+    assert.equal(await voice.playCue('join'), true);
+    assert.equal(cueFetches().length, 1);
+    assert.equal(oscillators.length, 3);
+    for (const osc of oscillators) {
+      assert.equal(osc.started, true);
+      assert.equal(osc.outputs[0].outputs[0], context.destination);
+      osc.onended();
+      assert.deepEqual(osc.outputs, []);
+    }
+
+    // 404 miss is cached: repeating 'join' does not trigger a second fetch
+    assert.equal(await voice.playCue('join'), true);
+    assert.equal(cueFetches().length, 1);
+
+    // Deafen disposes active synthesized cues and blocks new ones
+    voice.setDeafened(true);
+    assert.equal(oscillators.at(-1).started, false);
+    assert.deepEqual(oscillators.at(-1).outputs, []);
+    assert.equal(await voice.playCue('mic-on'), false);
+
+    voice.setDeafened(false);
+    assert.equal(await voice.playCue('mic-on'), true);
+  } finally {
+    voice.close();
+  }
+  assert.equal(oscillators.at(-1).started, false);
+  assert.deepEqual(oscillators.at(-1).outputs, []);
+});

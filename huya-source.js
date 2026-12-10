@@ -24,11 +24,11 @@
   const lookup = new AbortController();
   const decoderRetries = [];
   let wantsSound = !embedded && Boolean(token);
-  let matchVolume = wantsSound ? 100 : 65;
+  let matchVolume = wantsSound ? 100 : 10;
   if (embedded && document.referrer) {
     try {
       if (new URL(document.referrer).origin === location.origin) {
-        matchVolume = parent.cinemaSettings?.get().matchVolume ?? 65;
+        matchVolume = parent.cinemaSettings?.get().matchVolume ?? 10;
       }
     } catch {}
   }

@@ -63,7 +63,7 @@
     const legacyMatchDefault = ((!saved?.version || saved.version < 4) && saved?.matchVolume === 65)
       || (saved?.version === 4 && saved?.matchVolume === 15);
     return {
-      version: 5,
+      version: 6,
       showFps: saved?.showFps === true,
       noiseSuppression: saved?.noiseSuppression !== false,
       spatialAudio: saved?.spatialAudio !== false,
@@ -71,7 +71,7 @@
       micDeviceId: typeof saved?.micDeviceId === 'string' && saved.micDeviceId.length <= 256 ? saved.micDeviceId : '',
       speakerDeviceId: typeof saved?.speakerDeviceId === 'string' && saved.speakerDeviceId.length <= 256 ? saved.speakerDeviceId : '',
       vsync: saved?.vsync !== false,
-      frameLimit: frameLimits.includes(saved?.frameLimit) ? saved.frameLimit : 144,
+      frameLimit: ((!saved?.version || saved.version < 6) && saved?.frameLimit === 144) ? 0 : (frameLimits.includes(saved?.frameLimit) ? saved.frameLimit : 0),
       keys: Object.freeze(keys),
       visuals: Object.freeze(visuals),
       // Previous defaults (65% before v4, 15% in v4) were also serialized on unrelated setting changes.
@@ -221,7 +221,7 @@
   vsync.checked = state.vsync;
   vsync.addEventListener('change', () => update({vsync:vsync.checked}));
   const frameLimit = $('settings-frame-limit');
-  for (const fps of frameLimits) frameLimit.add(new Option(fps ? fps + ' FPS' : '不限帧', String(fps)));
+  for (const fps of frameLimits) frameLimit.add(new Option(fps ? fps + ' FPS' : '不限帧 · 跟随刷新率', String(fps)));
   frameLimit.value = String(state.frameLimit);
   frameLimit.addEventListener('change', () => update({frameLimit:Number(frameLimit.value)}));
   for (const [id, name] of [['settings-material', 'material'], ['settings-resolution', 'resolution'], ['settings-shadows', 'shadows'], ['settings-atmosphere', 'atmosphere']]) {

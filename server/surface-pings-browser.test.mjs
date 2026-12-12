@@ -9,7 +9,8 @@ import path from 'node:path';
 
 const launch = promisify(execFile);
 
-test('surface pings fill a diamond at the host depth and obey receiver occlusion', {timeout:45000}, async t => {
+const modes = process.platform === 'win32' ? ['swiftshader', 'd3d11'] : ['swiftshader'];
+for (const mode of modes) test('surface pings fill a diamond and obey receiver occlusion on ' + mode, {timeout:45000}, async t => {
   const executable = process.env.CHROME_BIN || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
   if (!existsSync(executable)) {
     t.skip('Set CHROME_BIN to a Chromium browser');
@@ -26,7 +27,7 @@ test('surface pings fill a diamond at the host depth and obey receiver occlusion
 
   const fixture = new URL('fixtures/surface-pings-webgl.html', import.meta.url);
   const {stdout} = await launch(executable, [
-    '--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+    '--headless=new', '--use-angle=' + mode, mode === 'd3d11' ? '--enable-gpu' : '--enable-unsafe-swiftshader',
     '--disable-background-networking', '--no-first-run', '--user-data-dir='+profile,
     '--dump-dom', fixture.href
   ], {windowsHide:true, timeout:30000});
@@ -34,6 +35,9 @@ test('surface pings fill a diamond at the host depth and obey receiver occlusion
   assert.ok(report, 'Chromium did not return a WebGL pixel report');
   const samples = JSON.parse(report);
   assert.ok(!samples.error, samples.error);
+  t.diagnostic('WebGL renderer: ' + samples.renderer);
+  delete samples.renderer;
+  t.diagnostic(JSON.stringify(Object.fromEntries(Object.entries(samples).map(([name, p]) => [name, p.total]))));
 
   const full = samples.flat.total;
   assert.ok(full >= 75, 'flat mark should be a solid diamond');
@@ -44,6 +48,10 @@ test('surface pings fill a diamond at the host depth and obey receiver occlusion
   }
   assert.ok(samples.edge.left >= full * .42 && samples.edge.right === 0, 'wall edge should cover half');
   assert.ok(samples.corner.total > samples.edge.total && samples.corner.total < full, 'near wall should cover one corner');
+  for (const name of ['chairPlaque','chairPlaqueSide']) {
+    const {total,left,right} = samples[name];
+    assert.ok(left < right && total > samples.edge.total && total < full, name + ' should occlude only the left rim');
+  }
   for (const name of ['wall','back','backSingleSide','reverseOpposite','thickWall','retreated']) {
     assert.equal(samples[name].total, 0, name + ' should hide the ping from this recipient');
   }

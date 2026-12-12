@@ -32,6 +32,18 @@ window.createBiliProgramme = function createBiliProgramme({stage, status, announ
     commentary?.setVolume?.();
   }
   function setPhase(next) { phase = next; publish(); }
+  function sameVideoTimeline(from, to) {
+    const fragments = hls?.levels?.[hls.currentLevel]?.details?.fragments;
+    if (!fragments || !video) return false;
+    const at = time => fragments.find(f => f.start <= time && time < f.start + f.duration);
+    const a = at(from), b = at(to);
+    if (!a || !b || !Number.isInteger(a.cc) || a.cc !== b.cc) return false;
+    const ranges = video.buffered;
+    for (let i = 0; i < ranges.length; i++) {
+      if (ranges.start(i) <= Math.min(from, to) && Math.max(from, to) <= ranges.end(i)) return true;
+    }
+    return false;
+  }
   function setBlend(on) {
     blended = on;
     applyVolume();
@@ -76,7 +88,7 @@ window.createBiliProgramme = function createBiliProgramme({stage, status, announ
         el.dataset.playing = '1'; el.style.visibility = ''; status.textContent = '';
         if (window.createBiliCommentary) {
           commentary = window.createBiliCommentary({video:el,onState:setPhase,onBlend:setBlend,
-            getVolume:volume,hlsClass:window.Hls});
+            getVolume:volume,hlsClass:window.Hls,sameVideoTimeline});
           commentary.update(lastStatus);
           if (volume() > 0) commentary.activate();
         }
@@ -86,7 +98,7 @@ window.createBiliProgramme = function createBiliProgramme({stage, status, announ
     });
     watchdog = setTimeout(recover, 15000);
     if (useHls) {
-      hls = new Hls({enableWorker:false, backBufferLength:110, maxBufferLength:24,
+      hls = new Hls({enableWorker:true, backBufferLength:110, maxBufferLength:24,
         liveSyncDurationCount:4, liveMaxLatencyDurationCount:Infinity});
       hls.on(Hls.Events.ERROR, (_event,data) => { if (el === video && data.fatal) recover(); });
       hls.attachMedia(el); hls.loadSource(url.href);
@@ -126,7 +138,7 @@ window.createBiliProgramme = function createBiliProgramme({stage, status, announ
       sourceOnline = true; status.textContent = ''; applyVolume();
       if (!requestedHD) { requestedHD = true; command('switchQuality', '10000'); }
       tryDirect(op.value?.playurl);
-      if (!video && !acquiring) acquiring = setTimeout(() => { acquiring = null; requestAddress(); }, 4500);
+      if (!video && !acquiring) acquiring = setTimeout(() => { acquiring = null; requestAddress(); }, peer ? 1200 : 4500);
     } else if (op.type === 'liveStateChange' && op.value?.status === 0) {
       sourceOnline = false; status.textContent = 'B站官流已下播';
     } else if (op.type === 'NotAutoPlay') status.textContent = '点击影厅开始观赛';

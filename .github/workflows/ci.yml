@@ -21,10 +21,25 @@ jobs:
       - name: Install server dependencies
         run: npm ci --prefix server --omit=dev --ignore-scripts
 
+      - name: Install media fixture tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
       - name: Syntax check core scripts
         run: |
           for file in \
             server/room.mjs \
+            server/static-assets.mjs \
+            server/state-batches.mjs \
+            server/danmu-sse.mjs \
+            server/commentary-worker.mjs \
+            server/commentary-align.mjs \
+            server/douyu-commentary.mjs \
+            server/webm-window.mjs \
+            tools/benchmark-room.mjs \
             server/room-admin.mjs \
             server/room-setup.mjs \
             server/host-console.mjs \
@@ -39,6 +54,8 @@ jobs:
             server/programme-clock.mjs \
             game.js \
             room-client.js \
+            bili-commentary.js \
+            bili-programme.js \
             screen-share.js \
             settings.js \
             voice.js \
@@ -53,9 +70,33 @@ jobs:
             node --check "$file"
           done
 
-      # Run the 25 verified non-browser suites.
+      # The non-browser suite list lives in server/package.json.
       # Browser-driven suites (*-browser.test.mjs) require Chromium/WebGL.
-      # Note: bili-audio-policy, bili-commentary, douyu-commentary, and commentary-browser
-      # tests correspond to an unmerged historical commentary branch and are excluded here.
       - name: Run verified unit & server integration tests
         run: npm test --prefix server
+
+      - name: Verify local TLS ingress at room capacity
+        run: npm run test:ingress --prefix server
+
+      - name: Verify optional commentary image without live providers
+        run: |
+          docker compose --profile commentary config --quiet
+          docker build -f server/Commentary.Dockerfile -t commentary-test server
+          docker run --rm --network none commentary-test streamlink --version
+          worker=$(docker run -d --network none commentary-test)
+          trap 'docker rm -f "$worker"' EXIT
+          docker exec "$worker" node --input-type=module -e '
+            const url = "http://127.0.0.1:41733/api/commentary/match";
+            const body = JSON.stringify({epoch:"smoke",frames:[]});
+            const deadline = Date.now() + 10000;
+            let res;
+            while (!res) {
+              try { res = await fetch(url,{method:"POST",body,signal:AbortSignal.timeout(3000)}); }
+              catch (e) {
+                if (Date.now() >= deadline) throw e;
+                await new Promise(resolve => setTimeout(resolve, 200));
+              }
+            }
+            const data = await res.json();
+            if (!res.ok || data.reason !== "generation-unavailable" || data.epoch !== "smoke") process.exit(1);
+          '

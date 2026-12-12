@@ -10,7 +10,9 @@
   "scripts": {
     "start": "node room.mjs",
     "cli": "node cli.mjs",
-    "test": "node --test huya-live.test.mjs room.test.mjs room-admin.test.mjs setup-wizard.test.mjs tunnel.test.mjs voice-spatial.test.mjs huya-danmu.test.mjs seat-sight.test.mjs seat-physics.test.mjs surface-pings.test.mjs watch-channels.test.mjs prop-network.test.mjs room-chat.test.mjs commentary-align.test.mjs buffer-barrier.test.mjs playout-clock.test.mjs programme-clock.test.mjs player-name-labels.test.mjs movement.test.mjs webm-window.test.mjs pgl-live.test.mjs huya-programme.test.mjs bili-advent.test.mjs screen-share.test.mjs avatar-crouch.test.mjs cli.test.mjs"
+    "test": "node --test --test-concurrency=4 avatar-crouch.test.mjs bili-advent.test.mjs bili-audio-policy.test.mjs bili-commentary.test.mjs buffer-barrier.test.mjs cli.test.mjs commentary-align.test.mjs commentary-worker.test.mjs danmu-capacity.test.mjs douyu-commentary.test.mjs huya-danmu-render.test.mjs huya-danmu.test.mjs huya-live.test.mjs huya-programme.test.mjs movement.test.mjs pgl-live.test.mjs player-name-labels.test.mjs playout-clock.test.mjs programme-clock.test.mjs prop-network.test.mjs relay-upload.test.mjs room-admin.test.mjs room-chat.test.mjs room.test.mjs screen-share.test.mjs seat-physics.test.mjs seat-sight.test.mjs setup-wizard.test.mjs show.test.mjs state-batches.test.mjs static-assets.test.mjs surface-pings.test.mjs tunnel.test.mjs voice-spatial.test.mjs watch-channels.test.mjs watch-relay.test.mjs webm-window.test.mjs",
+    "test:ingress": "node --test ingress.test.mjs",
+    "test:browser": "node --test --test-concurrency=1 .voice-diagnostic.test.mjs admin-settings-browser.test.mjs bili-mode-browser.test.mjs cinema-ui-browser.test.mjs commentary-browser.test.mjs first-person-browser.test.mjs movement-browser.test.mjs relay-browser.test.mjs spectator-game-browser.test.mjs surface-pings-browser.test.mjs voice-overlay-browser.test.mjs watch-browser.test.mjs watch-quality.test.mjs"
   },
   "dependencies": { "ws": "^8.18.0" }
 }

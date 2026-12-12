@@ -51,6 +51,42 @@ test('room admissions, arbitration, RTC, departure and restart', {timeout:18000}
   const compressedThree = await fetch(origin+'/vendor/three.min.js', { headers: { 'accept-encoding': 'br, gzip' } });
   assert.equal(compressedThree.status,200);
   assert.ok(['br','gzip'].includes(compressedThree.headers.get('content-encoding')));
+  await compressedThree.arrayBuffer();
+  await t.test('static validators respect variants, room paths, CSP and no-store routes',async()=>{
+    const file=origin+'/r/'+id+'/huya-source.html';
+    const br=await fetch(file,{headers:{'accept-encoding':'br'}});
+    const tag=br.headers.get('etag');
+    assert.match(tag,/^W\/"[^"]+"$/);
+    assert.equal(br.headers.get('content-encoding'),'br');
+    assert.equal(await br.text(),await readFile(new URL('../huya-source.html',import.meta.url),'utf8'));
+    const request=(coding,validator=tag,method='GET')=>fetch(file,{method,
+      headers:{'accept-encoding':coding,'if-none-match':validator}});
+    const unchanged=await request('br','"older", '+tag.slice(2));
+    assert.equal(unchanged.status,304);
+    assert.equal(unchanged.headers.get('etag'),tag);
+    assert.equal(unchanged.headers.get('vary'),'Accept-Encoding');
+    assert.equal(unchanged.headers.get('cache-control'),'no-cache');
+    assert.match(unchanged.headers.get('content-security-policy'),/worker-src 'self' blob:/);
+    assert.equal((await unchanged.arrayBuffer()).byteLength,0);
+    assert.equal((await request('br','*','HEAD')).status,304);
+    const gzip=await request('br;q=0, gzip');
+    assert.equal(gzip.status,200);
+    assert.equal(gzip.headers.get('content-encoding'),'gzip');
+    assert.notEqual(gzip.headers.get('etag'),tag);
+    assert.equal(await gzip.text(),await readFile(new URL('../huya-source.html',import.meta.url),'utf8'));
+    const plain=await request('identity',tag,'HEAD');
+    assert.equal(plain.status,200);
+    assert.equal(plain.headers.get('content-encoding'),null);
+    assert.equal(plain.headers.get('vary'),'Accept-Encoding');
+    assert.notEqual(plain.headers.get('etag'),tag);
+    for(const endpoint of ['/api/room','/setup']){
+      const res=await fetch(origin+endpoint,{headers:{'if-none-match':'*'}});
+      assert.equal(res.status,200);
+      assert.equal(res.headers.get('cache-control'),'no-store');
+      assert.equal(res.headers.get('etag'),null);
+      await res.arrayBuffer();
+    }
+  });
   assert.equal((await fetch(origin+'/vendor/flv-1.6.2.min.js')).status,200);
   const publicLogin=await login(pw);
   assert.equal((await publicLogin.json()).hideIP,false);
@@ -274,6 +310,44 @@ test('room admissions, arbitration, RTC, departure and restart', {timeout:18000}
   assert.equal((await privateJoined).peer.hideIP,true);
   assert.deepEqual(observer.hello.peers.map(p=>p.hideIP),[false,false,true]);
   assert.equal(observer.hello.peers.find(p=>p.id===a.id).team,'FURIA');
+  await t.test('suppress silent repeats and animation residue, preserving speech, movement and props',async()=>{
+    const received=[[],[],[]];
+    const viewers=[a,b,observer];
+    const listeners=received.map(events=>(raw,binary)=>{
+      if(binary)return;
+      const event=JSON.parse(raw);
+      if(event.type==='state')events.push(event);
+    });
+    viewers.forEach(({ws},i)=>ws.on('message',listeners[i]));
+    try {
+      const pose={x:1,z:4,yaw:0,seated:1,speech:0};
+      for(const change of [{},{jumpHeight:2},{speech:.6},{speech:.6},{speech:0},
+          {item:'flashlight'},{raised:true},{gazeX:.01},
+          {headTurn:6e-10,turn:1e-25,stopPulse:1e-17,gazeX:.01+1e-15},
+          {headTurn:1.2e-9},{x:1+1e-12}]){
+        await wait(50);
+        a.ws.send(JSON.stringify({type:'state',state:Object.assign(pose,change)}));
+        const pong=once(a.ws,'pong');a.ws.ping();await pong;
+      }
+      const barrier=viewers.map(p=>next(p.ws,e=>e.type==='seat'&&e.requestId==='poses-done'));
+      set(a,'A1','poses-done');await Promise.all(barrier);
+      assert.deepEqual(received[0],[]);
+      assert.deepEqual(received[1],received[2]);
+      const states=received[1].map(e=>e.state);
+      assert.deepEqual(states.map(s=>s.speech),[0,.6,.6,0,0,0,0,0,0]);
+      assert.equal(states[4].item,'flashlight');
+      assert.equal(states[5].raised,true);
+      assert.equal(states[6].gazeX,.01);
+      assert.equal(states[7].headTurn,1.2e-9,'compare against the last transmitted state');
+      assert.equal(states[8].x,1+1e-12,'never quantize positions');
+      const late=await client();
+      assert.deepEqual(late.hello.peers.find(p=>p.id===a.id).state,states.at(-1));
+      const departed=next(b.ws,e=>e.type==='peer-leave'&&e.id===late.id);
+      late.ws.close();await departed;
+    } finally {
+      viewers.forEach(({ws},i)=>ws.off('message',listeners[i]));
+    }
+  });
   b.ws.on('message',(raw,bin)=>{if(bin)heard.push(raw);});
   observer.ws.on('message',(raw,bin)=>{if(bin)others.push(raw);});
   const targetFrame=id=>Buffer.concat([Buffer.from(id),Buffer.alloc(1280,91)]);
@@ -296,6 +370,52 @@ test('room admissions, arbitration, RTC, departure and restart', {timeout:18000}
   await subscribe(false);
   const before=heard.length;a.ws.send(targetFrame(b.id));await barrier('unsubscribed');
   assert.equal(heard.length,before);
+  await t.test('one PCM upload reaches only current subscribers and rewrites the source header',async()=>{
+    assert.equal(a.hello.pcmFanoutId.length,36);
+    const packet=targetFrame(a.hello.pcmFanoutId);
+    const setObserver=async enabled=>{
+      const notice=next(a.ws,e=>e.type==='voice-fallback'&&e.from===observer.id&&e.enabled===enabled);
+      observer.ws.send(JSON.stringify({type:'voice-fallback',to:a.id,enabled}));
+      await notice;
+    };
+    async function upload(requestId){
+      const acks=[b,observer].map(p=>next(p.ws,e=>e.type==='seat'&&e.requestId===requestId));
+      a.ws.send(packet);
+      set(a,'A1',requestId);
+      await Promise.all(acks);
+    }
+    await subscribe(true);
+    await upload('one-listener');
+    assert.equal(heard.length,before+1);
+    assert.equal(others.length,0);
+    await setObserver(true);
+    await upload('two-listeners');
+    assert.equal(heard.length,before+2);
+    assert.equal(others.length,1);
+    for(const frames of [heard,others])assert.deepEqual(frames.at(-1),targetFrame(a.id));
+    await subscribe(false);
+    await upload('unsubscribed-listener');
+    assert.equal(heard.length,before+2);
+    assert.equal(others.length,2);
+    await setObserver(false);
+    await upload('no-listeners');
+    assert.equal(heard.length,before+2);
+    assert.equal(others.length,2);
+    const listener=await client();
+    const subscribed=next(a.ws,e=>e.type==='voice-fallback'&&e.from===listener.id&&e.enabled);
+    listener.ws.send(JSON.stringify({type:'voice-fallback',to:a.id,enabled:true}));
+    await subscribed;
+    const left=next(a.ws,e=>e.type==='peer-leave'&&e.id===listener.id);
+    listener.ws.close();await left;
+    const replacement=await client();
+    let audio=0;
+    replacement.ws.on('message',(raw,binary)=>{if(binary)audio++;});
+    const done=next(replacement.ws,e=>e.type==='seat'&&e.requestId==='reconnected');
+    await upload('reconnected');await done;
+    assert.equal(audio,0,'a new connection must subscribe independently');
+    const departed=next(a.ws,e=>e.type==='peer-leave'&&e.id===replacement.id);
+    replacement.ws.close();await departed;
+  });
   for(const [from,to] of [[a,observer],[observer,a]]) {
     const signals=[];
     function collect(raw,bin){

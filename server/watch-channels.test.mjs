@@ -304,9 +304,14 @@ test('default live stream volume and SFX volume are 10% across UI, players, and 
   }
 
   const fresh = loadSettings(null);
-  assert.equal(fresh.version, 5);
+  assert.equal(fresh.version, 6);
+  assert.equal(fresh.frameLimit, 0);
   assert.equal(fresh.matchVolume, 10);
   assert.equal(fresh.sfxVolume, 10);
+
+  assert.equal(loadSettings({ version: 5, frameLimit: 144 }).frameLimit, 0);
+  assert.equal(loadSettings({ version: 6, frameLimit: 144 }).frameLimit, 144);
+  assert.equal(loadSettings({ version: 5, frameLimit: 60 }).frameLimit, 60);
 
   assert.equal(loadSettings({ version: 3, matchVolume: 65 }).matchVolume, 10);
   assert.equal(loadSettings({ version: 3, matchVolume: 65 }).sfxVolume, 10);

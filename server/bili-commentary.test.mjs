@@ -13,7 +13,7 @@ function media(time) {
   });
 }
 
-function fixture() {
+function fixture({ limit = 0 } = {}) {
   const video = media(50), audio = media(5);
   let tick, clock = 0, instance, reply, requests = 0, sameTimeline = true;
   const requestBodies = [];
@@ -38,6 +38,7 @@ function fixture() {
       const body = JSON.parse(init.body);
       requestBodies.push(body);
       assert.equal(body.frames[0].gray.length,192);
+      if (requests <= limit) return {ok:false,status:429};
       return {ok:true,json:() => new Promise(resolve => {
         reply = result => resolve({epoch:body.epoch, generation:body.generation, ...result});
       })};
@@ -105,6 +106,8 @@ test('ambiguous frames neither cancel nor extend a recently verified alignment',
 test('discards a delayed response after a change of generation and stops on stale status', async () => {
   const f = fixture();
   f.status('old'); f.api.activate(); f.advance(16);
+  // Receive the headers before changing generation, with the JSON body still in flight.
+  await new Promise(setImmediate);
   const old = f.instance();
   f.status('new');
   assert.equal(old.destroyed,true);
@@ -351,4 +354,42 @@ test('low confidence and ambiguous short-window matches cannot enable commentary
       f.api.close();
     }
   }
+});
+
+test('unproven timeline never substitutes historical pictures for a current match', async t => {
+  const f = fixture();
+  t.after(() => f.api.close());
+  f.setSameTimeline(false);
+  f.api.activate();
+  for (let cycle = 0; cycle < 10; cycle++) {
+    f.status();
+    const before = f.requests();
+    f.advance(5);
+    if (f.requests() === before) continue;
+    const sampled = f.requestBodies.at(-1).frames.at(-1).time;
+    assert.ok(f.video.currentTime - sampled <= 2.5, 'old sample on an unproven timeline');
+    await f.reply({ok:false, reason:'no-reliable-match'});
+  }
+  assert.ok(f.requests() > 3);
+});
+
+test('a crowded worker backs off repeated throttled matches and eventually resumes', async t => {
+  const f = fixture({ limit: 2 });
+  t.after(() => f.api.close());
+  f.status();
+  f.api.activate();
+  f.advance(13);
+  await new Promise(setImmediate);
+  assert.equal(f.requests(), 1);
+  for (let i = 0; i < 9 && f.requests() === 1; i++) f.advance(1);
+  await new Promise(setImmediate);
+  assert.equal(f.requests(), 2);
+  f.advance(7);
+  assert.equal(f.requests(), 2, 'second throttle must delay the next attempt by at least four seconds');
+  f.status();
+  f.advance(10);
+  assert.equal(f.requests(), 3);
+  await f.reply();
+  f.advance(1);
+  assert.equal(f.audio.muted, false);
 });

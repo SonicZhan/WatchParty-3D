@@ -83,6 +83,7 @@
     const Audio = window.AudioContext || window.webkitAudioContext;
     const available = Boolean(Audio && (window.RTCPeerConnection || sendFallback));
     let identity = '';
+    let pcmFanoutId = '';
     let members = new Set();
     let privateMembers = new Set();
     let mode = 'off';
@@ -177,7 +178,10 @@
         capture.port.onmessage = ({ data }) => {
           if (stream !== input || !streamTrack()?.enabled || data.byteLength !== PCM_BYTES) return;
           for (const peer of peers.values()) {
-            if (peer.sendRelay) sendPcm(peer.id, data);
+            if (!peer.sendRelay) continue;
+            // Only servers advertising the shared destination can relay one upload to all subscribers.
+            sendPcm(pcmFanoutId || peer.id, data);
+            if (pcmFanoutId) break;
           }
         };
         syncCapture();
@@ -804,8 +808,9 @@
       publish();
     }
 
-    function setIdentity(id, servers) {
+    function setIdentity(id, servers, fanoutId) {
       id = typeof id === 'string' ? id : '';
+      pcmFanoutId = id && typeof fanoutId === 'string' && fanoutId.length === PCM_HEADER ? fanoutId : '';
       if (Array.isArray(servers)) iceServers = servers;
       if (id !== identity) {
         markSession++;

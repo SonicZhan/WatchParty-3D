@@ -346,8 +346,9 @@ export async function createScreenShareController({
     };
   }
 
-  function canStartRelay(req, peerId) {
+  function canStartRelay(req, peerId, sessionId) {
     if (!active || active.transport !== 'relay') return false;
+    if (sessionId != null && sessionId !== active.sessionId) return false;
     if (active.isHost && peerId === 'host') return true;
     return !active.isHost && peerId === active.sharerId;
   }
@@ -426,8 +427,13 @@ export async function createScreenShareController({
     return true;
   }
 
-  function isActiveSharer(id) {
-    return Boolean(active && active.sharerId === id);
+  function isActiveSharer(id, sessionId) {
+    return Boolean(active && active.sharerId === id && (sessionId == null || active.sessionId === sessionId));
+  }
+
+  function relayIdle(now) {
+    // Also releases a share when the browser was suspended before /watch/start.
+    if (active?.transport === 'relay' && now - active.startedAt > 20000) stopShare('relay_timeout');
   }
 
   function detachHostSocket(ws) {
@@ -579,6 +585,7 @@ export async function createScreenShareController({
     startShare,
     stopShare,
     canStartRelay,
+    relayIdle,
     handleMemberJoin,
     handleMemberLeave,
     routeSignal,

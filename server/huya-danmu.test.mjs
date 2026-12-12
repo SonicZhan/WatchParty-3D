@@ -17,7 +17,7 @@ test('parses live chat and rejects truncated or unrelated packets',()=>{
 });
 
 test('createHuyaDanmu revokes kicked/logged-out groups and cleans ping timers on close (S14)',()=>{
-  const danmu=createHuyaDanmu();
+  const danmu=createHuyaDanmu({makeSocket:()=>Object.assign(new EventEmitter(),{terminate(){}})});
   const makeRes=()=>{
     const r=new EventEmitter();
     r.destroyed=false;r.writableEnded=false;r.writableLength=0;

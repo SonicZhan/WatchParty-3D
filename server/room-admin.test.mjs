@@ -209,6 +209,7 @@ test('admin custom stream, member moderation, announcement, capacity, and passwo
   ]);
   const binaryBefore=hostWs.messages.filter(m=>m.binary).length;
   guestWs.ws.send(pcmPacket);
+  guestWs.ws.send(Buffer.concat([Buffer.from(guestWelcome.pcmFanoutId),pcmPacket.subarray(36)]));
   await new Promise(r=>setTimeout(r,120));
   assert.equal(hostWs.messages.filter(m=>m.binary).length,binaryBefore);
 

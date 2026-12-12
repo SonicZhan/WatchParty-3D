@@ -56,6 +56,18 @@ test('rejects an unordered or truncated sample set', () => {
   assert.equal(matchCommentaryFrames([{time:0, gray:[]}], frames).reason, 'invalid-frames');
 });
 
+test('a complete 184-second reference window remains matchable at four frames per second', () => {
+  let seed = 113;
+  const reference = Array.from({length:736}, (_,i) => ({time:i/4, gray:Uint8Array.from({length:144}, () => {
+    seed = (Math.imul(1664525,seed) + 1013904223) >>> 0;
+    return seed >>> 24;
+  })}));
+  const viewer = reference.slice(680,734).filter((_,i) => i % 2 === 0).map(f => ({...f,time:f.time - 150}));
+  const match = matchCommentaryFrames(viewer, reference);
+  assert.equal(match.ok, true);
+  assert.equal(match.offsetSeconds, 150);
+});
+
 test('matches two independent FFmpeg decodes with a crop in time and a station logo', t => {
   const source = 'life=size=80x45:rate=4:seed=134:mold=12,trim=duration=36,scale=320:180:flags=neighbor';
   function decode(filter) {

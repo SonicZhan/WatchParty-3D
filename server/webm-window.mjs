@@ -39,7 +39,8 @@ function sizeBytes(number){
 function element(idHex,bytes){return Buffer.concat([Buffer.from(idHex,'hex'),sizeBytes(bytes.length),bytes]);}
 function uintBytes(v){const b=Buffer.alloc(Math.max(1,Math.ceil(Math.log2(v+1)/8)));b.writeUIntBE(v,0,b.length);return b;}
 export class WebmWindow {
-  constructor(){
+  constructor({audio=true}={}){
+    this.audio=audio;
     this.pending=Buffer.alloc(0);this.stage='ebml';this.offset=0;this.clusterEnd=null;
     this.timecode=null;this.scale=1e6;this.tracks=new Map();this.parts=[];this.partsBytes=0;
     this.chunks=[];this.chunkBytes=0;this.nextSeq=0;this.liveMs=0;this.baseEpochMs=null;
@@ -56,7 +57,8 @@ export class WebmWindow {
       if(!number||this.tracks.has(number)||(type===1&&codec!=='V_VP8')||(type===2&&codec!=='A_OPUS')||![1,2].includes(type))fail();
       this.tracks.set(number,type);
     });
-    if(this.tracks.size!==2||new Set(this.tracks.values()).size!==2)fail();
+    const types=new Set(this.tracks.values());
+    if(this.tracks.size!==(this.audio?2:1)||!types.has(1)||types.has(2)!==this.audio)fail();
   }
   append(bytes){
     if(bytes.length+this.pending.length>2*maxElement+128)fail();

@@ -29,3 +29,17 @@ test('reject malformed and oversized EBML declarations',()=>{
     assert.throws(()=>new WebmWindow().append(b),/invalid_webm/);
   }
 });
+
+test('VP8 without audio is accepted only for a matching video-only relay', t => {
+  const encoded = ffmpeg(['-f','lavfi','-i','testsrc2=size=128x96:rate=12','-t','2','-c:v','libvpx',
+    '-deadline','realtime','-g','12','-an','-live','1','-f','webm','pipe:1']);
+  if(encoded.error?.code==='ENOENT'){t.skip('FFmpeg unavailable');return;}
+  assert.equal(encoded.status,0,encoded.stderr.toString());
+  assert.throws(()=>new WebmWindow().append(encoded.stdout),/invalid_webm/);
+  const w = new WebmWindow({ audio: false });
+  w.append(encoded.stdout);
+  w.flush();
+  assert.ok(w.init && w.chunks[0].key && w.liveMs > 1500);
+  assert.equal(ffmpeg(['-xerror','-i','pipe:0','-map','0:v:0','-f','null','-'],
+    Buffer.concat([w.init,...w.chunks.map(c => c.data)])).status,0);
+});

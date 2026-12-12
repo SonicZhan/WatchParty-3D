@@ -27,7 +27,7 @@ window.createBiliAdvent = function({
         danmu=window.createHuyaDanmu?.(stage,{sourceUrl:danmuUrl});
         danmu?.setEnabled(enabled);
       }
-      const player=hls=new Hls({enableWorker:false,maxBufferLength:15,maxMaxBufferLength:30,backBufferLength:10});
+      const player=hls=new Hls({enableWorker:true,maxBufferLength:15,maxMaxBufferLength:30,backBufferLength:10});
       let started=false;
       const fail=()=>{if(closed||video!==el)return;remove();if(++failures>2)return useFallback();status.textContent='正在重新连接 ' + title + '…';refreshTimer=setTimeout(attempt,1200);};
       player.on(Hls.Events.ERROR,(_,d)=>{if(d.fatal)fail();});

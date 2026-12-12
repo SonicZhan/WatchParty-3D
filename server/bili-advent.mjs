@@ -2,6 +2,7 @@ import {mkdir, readFile, rename, unlink, writeFile} from 'node:fs/promises';
 import {createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {BilibiliApiClient,LiveWS} from './bili-vendor.mjs';
+import { createDanmuHub } from './danmu-sse.mjs';
 
 const room=1883358196;
 const api='https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo';
@@ -253,6 +254,8 @@ export function createBiliStreamResolver({
       minQn,
       secret: getSecret?.() || null,
     }).then(result => {
+      // A credential change can retire this request while the upstream is responding.
+      if (inFlight.get(key) !== promise) return { state: 'unavailable' };
       cache.set(key, { value: result, until: now() + ttlMs });
       if (cache.size > 64) {
         const oldest = cache.keys().next().value;
@@ -260,7 +263,7 @@ export function createBiliStreamResolver({
       }
       return result;
     }).finally(() => {
-      inFlight.delete(key);
+      if (inFlight.get(key) === promise) inFlight.delete(key);
     });
     inFlight.set(key, promise);
     return await promise;
@@ -273,60 +276,65 @@ export function createBiliStreamResolver({
 
   function clearCache() {
     cache.clear();
+    inFlight.clear();
   }
 
   return { resolveStream, resolveAdvent, clearCache };
 }
 
-export function createBiliDanmu({makeClient=()=>new BilibiliApiClient({fetch:(url,options={})=>fetch(url,{...options,signal:options.signal?AbortSignal.any([options.signal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000)})}),makeSocket=(room,options)=>new LiveWS(room,options)}={}) {
-  const clients=new Map();let socket,retry,idle,connecting=false,generation=0;
-  function stop(){generation++;clearTimeout(retry);socket?.close();socket=null;connecting=false;}
-  function drop(res){
-    const entry=clients.get(res);
-    if(!entry)return;
-    clearInterval(entry.ping);
-    if(entry.expiry)clearTimeout(entry.expiry);
-    clients.delete(res);
-    if(!res.destroyed && !res.writableEnded)res.end();
-    if(!clients.size){idle=setTimeout(stop,15000);idle.unref?.();}
+export function createBiliDanmu({
+  getCapacity,
+  makeClient = () => new BilibiliApiClient({
+    fetch: (url, options = {}) => fetch(url, {
+      ...options, signal: options.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
+    }),
+  }),
+  makeSocket = (room, options) => new LiveWS(room, options),
+} = {}) {
+  let socket, retry, connecting = false, generation = 0;
+  const hub = createDanmuHub({ getCapacity, connect, stop });
+  function stop() {
+    generation++;
+    clearTimeout(retry);
+    retry = undefined;
+    const old = socket;
+    socket = null;
+    connecting = false;
+    old?.close();
   }
-  async function connect(){
-    if(socket||connecting||!clients.size)return;
-    connecting=true;const current=++generation;
+  function reconnect(delay) {
+    if (hub.active) retry = setTimeout(() => { retry = undefined; void connect(); }, delay);
+  }
+  async function connect() {
+    if (socket || connecting || retry || !hub.active) return;
+    connecting = true;
+    const current = ++generation;
     try {
-      const client=makeClient();const fingerprint=await client.xapiSpi();
-      client.cookies.set('buvid3',fingerprint.data.b_3);
-      const info=(await client.xliveGetDanmuInfo({id:room})).data;
-      if(current!==generation||!clients.size)return;
-      const live=socket=makeSocket(room,{key:info.token,buvid:fingerprint.data.b_3});
-      live.addEventListener('DANMU_MSG',({data})=>{
-        const content=typeof data?.info?.[1]==='string'?data.info[1].replace(/[\p{Cc}\p{Cf}]/gu,' ').trim():'';
-        if(!content||[...content].length>150)return;
-        const chunk=`data: ${JSON.stringify({content})}\n\n`;
-        for(const {res} of clients.values())if(!res.destroyed&&res.writableLength<65536)res.write(chunk);
+      const client = makeClient();
+      const fingerprint = await client.xapiSpi();
+      if (current !== generation || !hub.active) return;
+      client.cookies.set('buvid3', fingerprint.data.b_3);
+      const info = (await client.xliveGetDanmuInfo({ id: room })).data;
+      if (current !== generation || !hub.active) return;
+      const live = socket = makeSocket(room, { key: info.token, buvid: fingerprint.data.b_3 });
+      live.addEventListener('DANMU_MSG', ({ data }) => {
+        if (socket !== live || !hub.active) return;
+        const text = data?.info?.[1];
+        const content = typeof text === 'string' ? text.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() : '';
+        if (content && [...content].length <= 150) hub.publish(content);
       });
-      live.addEventListener('error',()=>{});
-      live.addEventListener('close',()=>{if(socket!==live)return;socket=null;if(clients.size)retry=setTimeout(connect,5000);});
-    } catch {if(current===generation&&clients.size)retry=setTimeout(connect,10000);}
-    finally{if(current===generation)connecting=false;}
-  }
-  function route(req,res,{group=null,until=null}={}){
-    if(clients.size>=48){res.writeHead(503);return res.end();}
-    clearTimeout(idle);res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});
-    res.write(': connected\n\n');
-    const ping=setInterval(()=>{if(!res.destroyed)res.write(': ping\n\n');},15000);
-    let expiry=null;
-    if(Number.isFinite(until)){
-      expiry=setTimeout(()=>drop(res),Math.max(0,until-Date.now()));
-      expiry.unref?.();
+      live.addEventListener('error', () => {});
+      live.addEventListener('close', () => {
+        if (socket !== live) return;
+        socket = null;
+        reconnect(5000);
+      });
+    } catch {
+      if (current === generation) reconnect(10000);
+    } finally {
+      if (current === generation) connecting = false;
     }
-    clients.set(res,{res,group,until,ping,expiry});
-    void connect();
-    req.on('close',()=>drop(res));
   }
-  function revokeGroup(group){
-    if(!group)return;
-    for(const entry of [...clients.values()]) if(entry.group===group) drop(entry.res);
-  }
-  return {route,revokeGroup,close(){for(const entry of [...clients.values()])drop(entry.res);clearTimeout(idle);stop();}};
+  return hub;
 }

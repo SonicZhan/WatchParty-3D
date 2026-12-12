@@ -19,6 +19,9 @@ function measureSurfacePings() {
   const gl = renderer.getContext();
   const vector = (x,y,z) => new THREE.Vector3(x,y,z);
   const results = {};
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '';
+  results.renderer = /swiftshader/i.test(name) ? 'SwiftShader' : /direct3d11/i.test(name) ? 'Direct3D11' : 'other';
 
   function readPixels(scene, camera) {
     renderer.render(scene, camera);
@@ -54,9 +57,10 @@ function measureSurfacePings() {
         sender.position.copy(target); sender.position.z+=3;
         sender.lookAt(target); broadcast.render();
         if (screen.material.visible !== !!video) throw Error('Wrong screen mode '+hall);
-      } else if (hall === 'chair') {
+      } else if (hall.startsWith('chair')) {
         const chair = seats.find(seat => seat.label === 'G18');
-        target.set(chair.x, chair.baseY + .49, chair.z);
+        // The raised seat-number plaque overlaps the original ray's left rim.
+        target.set(chair.x, chair.baseY + (hall === 'chairPlaque' ? .49 : .30), chair.z);
         sender.position.set(chair.x, chair.baseY + 1.02, chair.z + .625);
       } else {
         target.set(0, 0, 1);
@@ -130,6 +134,8 @@ function measureSurfacePings() {
   sample('slope', {slope:72});
   sample('chair', {hall:'chair'});
   sample('chairSide', {hall:'chair', side:true});
+  sample('chairPlaque', {hall:'chairPlaque'});
+  sample('chairPlaqueSide', {hall:'chairPlaque', side:true});
   sample('floor', {hall:'floor'});
   sample('floorFar', {hall:'floor', side:true});
   sample('edge', {wall:'edge'});

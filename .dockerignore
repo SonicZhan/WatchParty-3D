@@ -9,6 +9,8 @@ server/*.test.mjs
 server/fixtures
 docs
 tools
+dist
+video
 影厅实拍
 设计审稿
 *.jpg

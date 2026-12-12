@@ -15,7 +15,10 @@ CERT = DATA / "acme" / "certificates" / f"{HOST}.crt"
 KEY = CERT.with_suffix(".key")
 TOKEN_PATH = re.compile(rb"/\.well-known/acme-challenge/([A-Za-z0-9_-]{1,128})")
 BACKEND_PORT = 41732
-MAX_CONNECTIONS = 128
+# Allow 50 spectators a WebSocket, concurrent HTTP connections and a reconnect.
+MAX_CONNECTIONS = int(os.environ.get("INGRESS_MAX_CONNECTIONS", 50 * 8))
+if MAX_CONNECTIONS < 1:
+    raise ValueError("INGRESS_MAX_CONNECTIONS must be positive")
 PROXY_PROTOCOL = os.environ.get("INGRESS_PROXY_PROTOCOL", "0") == "1"
 
 
@@ -77,7 +80,7 @@ async def challenge(reader, writer, first):
     await writer.drain()
 
 
-async def run():
+async def run(*, host="0.0.0.0", port=80, backend_port=BACKEND_PORT):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.set_alpn_protocols(["http/1.1"])
@@ -99,14 +102,15 @@ async def run():
                 if peer and sock:
                     proto = "TCP6" if ":" in peer[0] else "TCP4"
                     prefix = f"PROXY {proto} {peer[0]} {sock[0]} {peer[1]} {sock[1]}\r\n".encode("ascii")
-            await relay(reader, writer, BACKEND_PORT, prefix)
+            await relay(reader, writer, backend_port, prefix)
         except (OSError, TimeoutError):
             pass
         finally:
             await close(writer)
 
     reload_certificate()
-    asyncio.get_running_loop().add_signal_handler(signal.SIGHUP, reload_certificate)
+    if hasattr(signal, "SIGHUP"):
+        asyncio.get_running_loop().add_signal_handler(signal.SIGHUP, reload_certificate)
     secure = await asyncio.start_server(
         forward_room, "127.0.0.1", 0, ssl=context, ssl_handshake_timeout=7
     )
@@ -130,8 +134,9 @@ async def run():
             active -= 1
             await close(writer)
 
-    public = await asyncio.start_server(dispatch, "0.0.0.0", 80, limit=8192)
+    public = await asyncio.start_server(dispatch, host, port, limit=8192)
     async with public, secure:
+        print("Ingress listening", flush=True)
         await public.serve_forever()
 
 

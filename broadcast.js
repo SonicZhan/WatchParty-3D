@@ -252,6 +252,16 @@
     const lastProjection = new THREE.Matrix4();
     let lastWidth = -1, lastHeight = -1;
     let wasFocused;
+    let viewW = canvas.clientWidth, viewH = canvas.clientHeight;
+    const updateViewSize = () => {
+      viewW = canvas.clientWidth;
+      viewH = canvas.clientHeight;
+    };
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(updateViewSize).observe(canvas);
+    }
+    window.addEventListener('resize', updateViewSize);
+    document.addEventListener('fullscreenchange', updateViewSize);
 
     function set(name, value) {
       if (applied.get(name) === value) return;
@@ -282,8 +292,8 @@
         set('transformOrigin', '0 0');
         wasFocused = false;
       }
-      const w = canvas.clientWidth,
-        h = canvas.clientHeight;
+      const w = viewW,
+        h = viewH;
       camera.updateWorldMatrix(true, false);
       aperture.updateWorldMatrix(true, false);
       if (!w || !h || !stage.isConnected) {

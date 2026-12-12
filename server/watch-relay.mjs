@@ -6,6 +6,7 @@ import {BufferBarrier} from './buffer-barrier.mjs';
 const mime='video/webm;codecs=vp8,opus';
 const allowedMimes=new Set(['video/webm;codecs=vp8,opus','video/webm;codecs=vp8']);
 const maxUpload=768*1024;
+const uploadBytesPerSecond=640*1024;
 const maxBatchBytes=768*1024;
 function matches(a,b){
   if(typeof a!=='string'||a.length!==b.length)return false;
@@ -25,7 +26,7 @@ async function takeUpload(req){
   if(!len)throw Error('empty_upload');
   return Buffer.concat(pieces,len);
 }
-export function createWatchRelay({members,broadcast,reply,body,session,originOK,channelManaged=false,canStart=null,authorizeHost=null}){
+export function createWatchRelay({members,broadcast,reply,body,session,originOK,channelManaged=false,canStart=null,authorizeHost=null,onIdle=null}){
   let source=null,downloads=0;
   const hostRateState={watchBudget:null,watchReads:0};
   function stop(){
@@ -34,9 +35,9 @@ export function createWatchRelay({members,broadcast,reply,body,session,originOK,
     broadcast({type:'watch-status',active:false,id});
   }
   function sweep(){
-    if(!source)return;
     const t=Date.now();
-    if(t-source.lastUpload>20000||t-source.lastProgress>25000) stop();
+    if(source && (t-source.lastUpload>20000||t-source.lastProgress>25000)) stop();
+    if(!source) onIdle?.(t);
   }
   const idle=setInterval(sweep,2000);idle.unref();
   const ended=id=>{if(source?.owner===id)stop();else if(source)updateBarrier(serverTime());};
@@ -61,19 +62,25 @@ export function createWatchRelay({members,broadcast,reply,body,session,originOK,
     if(post&&key!=='upload'&&!/^application\/json\b/i.test(req.headers['content-type']||''))return reply(res,415,{error:'invalid_content_type'});
     if(post&&key==='start'){
       const d=await body(req);
-      const bypassManaged=Boolean(canStart&&canStart(req,d?.peerId));
+      const bypassManaged=Boolean(canStart&&canStart(req,d?.peerId,d?.sessionId));
+      if(d?.sessionId!=null&&!bypassManaged)return reply(res,409,{error:'stale_share'});
       if(channelManaged&&!bypassManaged)return reply(res,409,{error:'room_channel_managed'});
       const isHostStart=hostOk&&d?.peerId==='host';
       if(!d||(!isHostStart&&members.get(d.peerId)?.user.group!==s?.group))return reply(res,403,{error:'invalid_peer'});
       const normMime=typeof d.mime==='string'?d.mime.replace(/[ "\s]/g,'').toLowerCase():'';
       if(!allowedMimes.has(normMime))return reply(res,415,{error:'unsupported_mime'});
-      if(source)return reply(res,409,{error:'source_busy'});
+      if(d.replaceId!==undefined){
+        // Only the current sharer may rotate the WebM stream. Never splice two EBML headers.
+        if(!source||source.uploading||!bypassManaged||!d.sessionId||source.sessionId!==d.sessionId||
+            source.id!==d.replaceId||source.owner!==d.peerId||!matches(req.headers['x-watch-key'],source.key))
+          return reply(res,409,{error:'stale_share'});
+      }else if(source)return reply(res,409,{error:'source_busy'});
       const now=Date.now();
-      source={id:randomUUID(),owner:d.peerId,mime:normMime,key:randomBytes(24).toString('base64url'),window:new WebmWindow(),clock:new PlayoutClock(),
-        next:0,lastHash:null,lastUpload:now,lastProgress:now,uploading:false,budget:budget(2*maxUpload)};
+      source={id:randomUUID(),owner:d.peerId,mime:normMime,key:randomBytes(24).toString('base64url'),window:new WebmWindow({audio:normMime===mime}),clock:new PlayoutClock(),
+        sessionId:d.sessionId,next:0,lastHash:null,lastUpload:now,lastProgress:now,uploading:false,budget:source?.budget??budget(2*maxUpload)};
       source.barrier=new BufferBarrier(source.clock);
       broadcast({type:'watch-status',id:source.id,active:true});
-      return reply(res,201,{id:source.id,uploadKey:source.key});
+      return reply(res,201,{id:source.id,uploadKey:source.key,uploadBytesPerSecond,maxUploadBytes:maxUpload,canReplace:!!d.sessionId});
     }
     if(req.method==='GET'&&key==='status')return reply(res,200,status());
     const current=source;
@@ -111,7 +118,11 @@ export function createWatchRelay({members,broadcast,reply,body,session,originOK,
       try{
         const bytes=await takeUpload(req);
         if(source!==current)return reply(res,410,{error:'ended'});
-        if(!spend(current.budget,bytes.length,640*1024,2*maxUpload))return reply(res,429,{error:'upload_rate'});
+        if(!spend(current.budget,bytes.length,uploadBytesPerSecond,2*maxUpload)){
+          const retryAfterMs=Math.ceil((bytes.length-current.budget.value)*1000/uploadBytesPerSecond);
+          res.setHeader('Retry-After',String(Math.ceil(retryAfterMs/1000)));
+          return reply(res,429,{error:'upload_rate',retryAfterMs,nextSeq:current.next});
+        }
         const digest=createHash('sha256').update(bytes).digest('hex');
         if(Number(seqText)===current.next-1){
           if(digest!==current.lastHash)return reply(res,409,{error:'retry_mismatch',nextSeq:current.next});

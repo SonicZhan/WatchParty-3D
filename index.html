@@ -434,7 +434,8 @@
               <input id="settings-vsync" type="checkbox" aria-describedby="settings-frame-help" />
               <label for="settings-frame-limit">3D 帧率上限</label>
               <select id="settings-frame-limit"></select>
-              <p id="settings-frame-help">开启同步后跟随浏览器刷新；关闭后独立绘制，实际显示帧率由浏览器和屏幕决定。</p>
+              <p id="settings-frame-help">开启后按显示器刷新节奏出帧；上限会取刷新率的整数分之一，保证帧间隔均匀。关闭后改用计时器，可能出现不均匀卡顿。</p>
+              <p id="settings-frame-effective" role="status" style="grid-column: 1 / -1; margin: 0"></p>
               <label for="settings-show-fps">全屏显示 FPS</label>
               <input id="settings-show-fps" type="checkbox" />
               <label for="settings-shadows">实时阴影</label>

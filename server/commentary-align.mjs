@@ -96,7 +96,8 @@ function evaluate(a, b, offset) {
 }
 
 export function matchCommentaryFrames(officialFrames, commentaryFrames) {
-  const a = prepare(officialFrames, 96), b = prepare(commentaryFrames, 720);
+  // 92 two-second HLS segments at four samples per second, plus boundary jitter.
+  const a = prepare(officialFrames, 96), b = prepare(commentaryFrames, 768);
   if (!a || !b) return {ok:false, reason:'invalid-frames'};
   if (a.length < 12 || b.length < 12 || a.at(-1).time - a[0].time < 6) return {ok:false, reason:'insufficient-frames'};
   const anchor = a[a.length >>> 1].time;

@@ -1,6 +1,7 @@
 // Huya topic subscription and TARS layout adapted from junlive (MIT),
 // Copyright (c) 2026 峻峻尼 (junjunni); see HUYA-DANMU-LICENSE.txt.
 import WebSocket from 'ws';
+import { createDanmuHub } from './danmu-sse.mjs';
 
 const uid='333393123';
 const num=(tag,n)=>n<128?Buffer.from([tag<<4,n]):Buffer.from([(tag<<4)|1,n>>8,n&255]);
@@ -47,43 +48,45 @@ export function parseHuyaDanmu(data) {
   } catch {return [];}
 }
 
-export function createHuyaDanmu() {
-  const clients=new Map();let socket, heartbeatTimer, retry, idle;
-  function stop(){clearTimeout(retry);clearInterval(heartbeatTimer);socket?.terminate();socket=undefined;}
-  function drop(res){
-    const entry=clients.get(res);
-    if(!entry)return;
-    clearInterval(entry.ping);
-    if(entry.expiry)clearTimeout(entry.expiry);
-    clients.delete(res);
-    if(!res.destroyed && !res.writableEnded)res.end();
-    if(!clients.size){idle=setTimeout(stop,15000);idle.unref?.();}
+export function createHuyaDanmu({
+  getCapacity,
+  makeSocket = () => new WebSocket('wss://cdnws.api.huya.com', {
+    perMessageDeflate: false, handshakeTimeout: 8000, maxPayload: 1024 * 1024,
+  }),
+} = {}) {
+  let socket, heartbeatTimer, retry;
+  const hub = createDanmuHub({ getCapacity, connect, stop });
+  function stop() {
+    clearTimeout(retry);
+    retry = undefined;
+    clearInterval(heartbeatTimer);
+    const old = socket;
+    socket = undefined;
+    old?.terminate();
   }
-  function connect(){
-    if(socket||!clients.size)return;
-    const connection=socket=new WebSocket('wss://cdnws.api.huya.com',{perMessageDeflate:false,handshakeTimeout:8000,maxPayload:1024*1024});
-    connection.on('open',()=>{connection.send(register);connection.send(heartbeat);heartbeatTimer=setInterval(()=>{if(connection.readyState===WebSocket.OPEN)connection.send(heartbeat);},20000);});
-    connection.on('message',data=>{for(const content of parseHuyaDanmu(data)){const chunk=`data: ${JSON.stringify({content})}\n\n`;for(const {res} of clients.values())if(!res.destroyed && res.writableLength<65536)res.write(chunk);}});
-    connection.on('error',()=>{});
-    connection.on('close',()=>{if(socket!==connection)return;clearInterval(heartbeatTimer);socket=undefined;if(clients.size)retry=setTimeout(connect,5000);});
+  function connect() {
+    if (socket || retry || !hub.active) return;
+    const connection = socket = makeSocket();
+    connection.on('open', () => {
+      if (connection !== socket) return;
+      connection.send(register);
+      connection.send(heartbeat);
+      heartbeatTimer = setInterval(() => {
+        if (connection.readyState === WebSocket.OPEN) connection.send(heartbeat);
+      }, 20000);
+    });
+    connection.on('message', data => {
+      if (connection === socket && hub.active) {
+        for (const content of parseHuyaDanmu(data)) hub.publish(content);
+      }
+    });
+    connection.on('error', () => {});
+    connection.on('close', () => {
+      if (socket !== connection) return;
+      clearInterval(heartbeatTimer);
+      socket = undefined;
+      if (hub.active) retry = setTimeout(() => { retry = undefined; connect(); }, 5000);
+    });
   }
-  function route(req,res,{group=null,until=null}={}){
-    if(clients.size>=48){res.writeHead(503);return res.end();}
-    clearTimeout(idle);res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});
-    res.write(': connected\n\n');
-    const ping=setInterval(()=>{if(!res.destroyed)res.write(': ping\n\n');},15000);
-    let expiry=null;
-    if(Number.isFinite(until)){
-      expiry=setTimeout(()=>drop(res),Math.max(0,until-Date.now()));
-      expiry.unref?.();
-    }
-    clients.set(res,{res,group,until,ping,expiry});
-    connect();
-    req.on('close',()=>drop(res));
-  }
-  function revokeGroup(group){
-    if(!group)return;
-    for(const entry of [...clients.values()]) if(entry.group===group) drop(entry.res);
-  }
-  return {route,revokeGroup,close(){for(const entry of [...clients.values()])drop(entry.res);clearTimeout(idle);stop();}};
+  return hub;
 }

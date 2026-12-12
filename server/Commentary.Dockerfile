@@ -7,3 +7,6 @@ RUN sed -i 's@https://dl-cdn.alpinelinux.org/alpine@https://mirrors.tuna.tsinghu
       -i https://pypi.tuna.tsinghua.edu.cn/simple streamlink==8.6.3
 
 WORKDIR /app
+COPY commentary-worker.mjs douyu-commentary.mjs commentary-align.mjs ./
+USER node
+CMD ["node", "commentary-worker.mjs"]

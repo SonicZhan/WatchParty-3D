@@ -72,6 +72,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
   const audience = createRemoteAudience(scene, plan);
   let roomInfo, socket, selfId = '', intent = false, retry = 0, timer, counter = 0;
   let lastSend = 0, lastPose = null, listener = null, sourcePositions = new Map();
+  let batchFields = null;
   let designTimer, nextDesignAt=0, pendingDesign;
   let connectionEpoch = 0, authEpoch = 0, lastPositionedAt = 0, lastRoster = '', listening = false;
   let micStatus = {mode: 'off'};
@@ -506,6 +507,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     pendingDesign=null;
     nextDesignAt=0;
     selfId = '';
+    batchFields = null;
     lastMicOpen = null;
     pttPressed = false;
     heldTalk = null;
@@ -815,7 +817,13 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
           stopScreenShareClient(true);
           onScreenShareState?.(false, null);
           ssState = { ...ssState, active: false };
-          setScreenShareMsg(reason === 'browser_track_ended' ? '屏幕共享已停止' : '屏幕共享连接已结束');
+          const failures = {
+            relay_backlog: '上行网络跟不上录制速度，已停止共享。请降低码率后重试。',
+            relay_upload_error: '中继上传中断，已停止共享。请检查网络后重试。',
+            relay_recording_error: '浏览器无法继续录制，已停止共享。',
+            relay_start_error: '无法启动 WebM 中继，请检查共享设置或改用 WebRTC 直连。',
+          };
+          setScreenShareMsg(failures[reason] || (reason === 'browser_track_ended' ? '屏幕共享已停止' : '屏幕共享连接已结束'), Boolean(failures[reason]));
           renderScreenShareUI();
         },
       });
@@ -868,6 +876,17 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
     window.cinemaCustomStream = channel === 'custom' ? customStream : null;
     window.dispatchEvent(new CustomEvent('cinema-room-channel',{detail:{channel, customStream:window.cinemaCustomStream}}));
   }
+  function receivePose(id, state, now) {
+    const p = peers.get(id);
+    if (!p || id === selfId) return;
+    p.state = state;
+    p.speechAt = now;
+    if (document.hidden && listener) {
+      const s = state;
+      sourcePositions.set(id,{x:s.x,z:s.z,y:plan.floorHeight(s.x,s.z)+(s.jumpHeight || 0)+
+        plan.spectatorScale*(1.24-0.94*s.crouch)+0.04*s.seated});
+    }
+  }
   function receive(m) {
     if (m.type === 'welcome') {
       const protectedSession = m.peers.find(p => p.id === m.selfId)?.hideIP === true;
@@ -883,6 +902,13 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         return;
       }
       selfId = m.selfId;
+      const fields = m.stateBatch?.fields;
+      if (m.stateBatch?.version === 1 && Array.isArray(fields) && fields.length <= 32 &&
+          fields.includes('x') && fields.includes('z') && fields.includes('yaw') &&
+          fields.every(key => typeof key === 'string' && /^[a-zA-Z]+$/.test(key))) {
+        batchFields = fields;
+        send({type:'state-batch',version:1});
+      }
       ssIceServers = m.iceServers || [];
       window.dispatchEvent(new CustomEvent('cinema-chat-history',{detail:m.chat || []}));
       applyRoomChannel(m.channel, m.customStream || null);
@@ -893,7 +919,7 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         peers.set(p.id, p);
         if (p.id !== selfId) audience.add(p);
       }
-      voice.setIdentity(selfId, m.iceServers);
+      voice.setIdentity(selfId, m.iceServers, m.pcmFanoutId);
       syncPeers();
       publishMicPresence(true);
       renderVoiceOverlay();
@@ -1023,19 +1049,20 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         peer.gear = m.gear;
         audience.setGear(m.id, m.gear);
       }
-    } else if (m.type === 'state') {
-      const p = peers.get(m.id);
-      if (p) {
-        p.state = m.state;
-        p.speechAt = performance.now();
-        renderVoiceOverlay();
+    } else if (m.type === 'state' || m.type === 'states') {
+      const now = performance.now();
+      if (m.type === 'state') receivePose(m.id, m.state, now);
+      else {
+        if (!batchFields || !Array.isArray(m.rows)) return;
+        for (const row of m.rows) {
+          if (!Array.isArray(row) || row.length !== batchFields.length + 1) continue;
+          const state = {};
+          for (let i = 0; i < batchFields.length; i++) state[batchFields[i]] = row[i + 1];
+          receivePose(row[0], state, now);
+        }
       }
-      if (p && document.hidden && listener) {
-        const s = m.state;
-        sourcePositions.set(m.id,{x:s.x,z:s.z,y:plan.floorHeight(s.x,s.z)+(s.jumpHeight || 0)+
-          plan.spectatorScale*(1.24-0.94*s.crouch)+0.04*s.seated});
-        voice.updateSpatial(listener, sourcePositions);
-      }
+      renderVoiceOverlay();
+      if (document.hidden && listener) voice.updateSpatial(listener, sourcePositions);
       if (dialog.open) renderRoster();
     } else if (m.type === 'seat' || m.type === 'seat-denied') {
       if (m.type === 'seat' && peers.has(m.id)) peers.get(m.id).seat = m.seat;
@@ -1464,7 +1491,15 @@ function createCinemaRoom({scene, plan, notify, onReset, onOccupancy, onJoined, 
         voice.updateSpatial(listener,sourcePositions);
         lastPositionedAt=performance.now();
       }
-      if(performance.now()-lastSend>65) transmit();
+      const elapsed = performance.now() - lastSend;
+      if (elapsed > 65) transmit();
+      else if (elapsed >= 40) {
+        // Discrete gestures can use the next slot after the room's 35 ms guard.
+        const sent = peers.get(selfId)?.state;
+        if (sent && (pose.item !== sent.item || pose.raised !== sent.raised ||
+            pose.heldTicket !== sent.heldTicket || pose.ticketShow !== sent.ticketShow ||
+            pose.ticketInspect !== sent.ticketInspect)) transmit();
+      }
     }
   };
 }

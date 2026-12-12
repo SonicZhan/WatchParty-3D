@@ -76,6 +76,38 @@ test('extractSessdata, saveBiliSession, getBiliSessionStatus, clearBiliSession, 
   assert.deepEqual(await getBiliSessionStatus(dir), { configured: false, uname: '', updatedAt: null });
 });
 
+test('clearing the stream cache retires pending lookups without disturbing their replacement', {timeout:5000}, async t => {
+  const dir=await mkdtemp(path.join(os.tmpdir(),'bili-refresh-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await saveBiliSession(dir,'test-only');
+  const first=Promise.withResolvers(), second=Promise.withResolvers();
+  const started=Promise.withResolvers();
+  let calls=0;
+  const resolver=createBiliStreamResolver({dataDir:dir,fetcher:async()=>{
+    calls++;
+    if(calls===1)started.resolve();
+    await (calls===1?first:second).promise;
+    return {ok:true,json:async()=>({code:0,data:{live_status:1,playurl_info:{playurl:{stream:[
+      {protocol_name:'http_hls',format:[{format_name:'fmp4',codec:[
+        {codec_name:'avc',current_qn:10000,base_url:'/live/test.m3u8',url_info:[{host:'https://cdn.bilivideo.com',extra:''}]}
+      ]}]}
+    ]}}}})};
+  }});
+  const lookup=()=>resolver.resolveStream('21622811');
+  const old=lookup();
+  await started.promise;
+  resolver.clearCache();
+  const fresh=lookup();
+  first.resolve();
+  assert.deepEqual(await old,{state:'unavailable'});
+  const coalesced=lookup();
+  second.resolve();
+  assert.equal((await fresh).state,'live');
+  assert.deepEqual(await coalesced,await fresh);
+  assert.deepEqual(await lookup(),await fresh);
+  assert.equal(calls,2);
+});
+
 test('S15 encrypted SESSDATA at rest, S13 caching/coalescing, and S14 SSE cleanup', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'bili-sec-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -141,7 +173,7 @@ test('S15 encrypted SESSDATA at rest, S13 caching/coalescing, and S14 SSE cleanu
       xapiSpi: async () => ({ data: { b_3: 'buvid' } }),
       xliveGetDanmuInfo: async () => ({ data: { token: 't' } }),
     }),
-    makeSocket: () => Object.assign(new EventEmitter(), { close() {} }),
+    makeSocket: () => Object.assign(new EventEmitter(), { addEventListener(event, fn) {this.on(event, fn);}, close() {} }),
   });
   const makeMockRes = () => {
     const res = new EventEmitter();

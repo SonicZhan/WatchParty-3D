@@ -302,7 +302,7 @@
       onStats({ viewerCount: pcs.size, perViewerBitrateBps: bitrate });
     }
 
-    const statsTimer = setInterval(async () => {
+    const statsTimer = transport === 'p2p' ? setInterval(async () => {
       if (closed || transport !== 'p2p' || !pcs.size) return;
       let width = 0, height = 0, fps = 0, codec = '', limitation = '', maxKbps = 0;
       const now = performance.now();
@@ -342,7 +342,7 @@
           limitation,
         });
       }
-    }, 2000);
+    }, 2000) : null;
 
     async function addViewer(viewerId) {
       if (closed || transport !== 'p2p' || !viewerId || viewerId === peerId || pcs.has(viewerId)) return;
@@ -421,85 +421,153 @@
 
     function startRelayUpload() {
       const hasAudio = stream.getAudioTracks().length > 0;
-      const preferred = hasAudio && MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
-        ? 'video/webm;codecs=vp8,opus'
-        : MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : '';
-      if (!preferred || typeof MediaRecorder !== 'function') {
-        throw new Error('当前浏览器不支持 WebM HTTP 中继录制，请改用 WebRTC P2P 模式。');
-      }
+      const preferred = hasAudio ? 'video/webm;codecs=vp8,opus' : 'video/webm;codecs=vp8';
       const bitrate = computePerViewerBitrateBps({
-        viewerCount: 1,
-        maxBandwidthMbps: bwMbps,
-        maxBitrateMbps: brMbps,
+        viewerCount: 1, maxBandwidthMbps: bwMbps, maxBitrateMbps: brMbps,
       });
-      let stopped = false, watchId = '', uploadKey = '', seq = 0, recorder = null;
       const queue = [];
-      let sending = false;
+      let stopped = false, watchId = '', uploadKey = '', seq = 0, recorder = null;
+      let sending = false, queuedBytes = 0, currentUpload = null, wakeRetry = null;
+      let canReplace = false, reductions = 0, slowParts = 0, recordingBps = bitrate;
+      const maxAge = 6500;
 
+      function release() {
+        if (!watchId || !uploadKey) return;
+        fetch('/api/watch/stop', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-watch-key': uploadKey },
+          body: JSON.stringify({ id: watchId }), keepalive: true,
+        }).catch(() => {});
+        watchId = uploadKey = '';
+      }
+      function discardRecording() {
+        queue.length = queuedBytes = seq = slowParts = 0;
+        if (!recorder) return;
+        recorder.ondataavailable = recorder.onerror = recorder.onstop = null;
+        try { if (recorder.state !== 'inactive') recorder.stop(); } catch {}
+        recorder = null;
+      }
+      function stop(reason) {
+        if (stopped) return;
+        stopped = true;
+        currentUpload?.abort();
+        wakeRetry?.();
+        discardRecording();
+        release();
+        if (reason && !closed) onEnded(reason);
+      }
+      function delay(ms) {
+        return new Promise(resolve => {
+          const timer = setTimeout(done, ms);
+          function done() { clearTimeout(timer); wakeRetry = null; resolve(); }
+          wakeRetry = done;
+        });
+      }
+      async function upload(part) {
+        // A lost acknowledgement is safe to retry with the same seq and identical bytes.
+        for (let attempt = 0; !stopped && attempt < 4; attempt++) {
+          const remaining = maxAge - (performance.now() - part.at);
+          if (remaining <= 0) break;
+          const controller = currentUpload = new AbortController();
+          const timer = setTimeout(() => controller.abort(), Math.min(3500, remaining));
+          let wait = 150 * 2 ** attempt;
+          try {
+            const res = await fetch(`/api/watch/upload?id=${encodeURIComponent(watchId)}&seq=${seq}`, {
+              method: 'POST', signal: controller.signal,
+              headers: { 'content-type': 'application/octet-stream', 'x-watch-key': uploadKey },
+              body: part.blob,
+            });
+            const info = await res.json();
+            if (res.ok) return info.nextSeq === seq + 1;
+            if (res.status === 429) {
+              wait = Math.max(50, Number(info.retryAfterMs) || Number(res.headers.get('retry-after')) * 1000 || wait);
+            } else if (!(res.status === 409 && info.error === 'upload_in_progress') &&
+                       res.status !== 408 && res.status < 500) return false;
+          } catch {
+            if (stopped) return false;
+          } finally {
+            clearTimeout(timer);
+            currentUpload = null;
+          }
+          if (attempt === 3 || stopped || performance.now() - part.at + wait >= maxAge) break;
+          await delay(wait);
+        }
+        return false;
+      }
       async function drain() {
         if (sending || stopped || !watchId) return;
         sending = true;
-        while (!stopped && queue.length) {
-          const bytes = queue[0];
-          try {
-            const res = await fetch(`/api/watch/upload?id=${encodeURIComponent(watchId)}&seq=${seq}`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/octet-stream', 'x-watch-key': uploadKey },
-              body: bytes,
-            });
-            if (!res.ok) throw Error('upload_failed');
+        try {
+          while (!stopped && queue.length) {
+            const part = queue[0];
+            if (!await upload(part)) return stop('relay_upload_error');
+            if (stopped) return;
             queue.shift();
+            queuedBytes -= part.blob.size;
             seq++;
-          } catch {
-            stopped = true;
-            if (!closed) onEnded('relay_upload_error');
-            break;
-          }
-        }
-        sending = false;
-      }
-
-      fetch('/api/watch/start', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ peerId, mime: preferred }),
-      })
-        .then(r => r.ok ? r.json() : Promise.reject(new Error('watch_start_failed')))
-        .then(info => {
-          if (stopped || closed) return;
-          watchId = info.id;
-          uploadKey = info.uploadKey;
-          recorder = new MediaRecorder(stream, { mimeType: preferred, bitsPerSecond: Math.min(bitrate, 8_000_000) });
-          recorder.ondataavailable = async e => {
-            if (stopped || closed || !e.data || !e.data.size) return;
-            const buf = new Uint8Array(await e.data.arrayBuffer());
-            for (let off = 0; off < buf.byteLength; off += 384 * 1024) {
-              queue.push(buf.subarray(off, Math.min(buf.byteLength, off + 384 * 1024)));
+            slowParts = queue.length && performance.now() - part.at >= 1500 ? slowParts + 1 : 0;
+            if (slowParts >= 2 && canReplace && reductions < 2 && recordingBps > 750000) {
+              // MediaRecorder bitrate is fixed at construction. Start a separate decodable
+              // stream instead of dropping arbitrary WebM bytes from the current one.
+              reductions++;
+              recordingBps = Math.max(750000, Math.floor(recordingBps * 0.6));
+              discardRecording();
+              await start();
             }
-            void drain();
-          };
-          recorder.start(450);
-        })
-        .catch(() => {
-          if (!closed) onEnded('relay_start_error');
-        });
-
-      return {
-        stop() {
-          stopped = true;
-          try { if (recorder && recorder.state !== 'inactive') recorder.stop(); } catch {}
-          if (watchId && uploadKey) {
-            fetch('/api/watch/stop', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json', 'x-watch-key': uploadKey },
-              body: JSON.stringify({ id: watchId }),
-              keepalive: true,
-            }).catch(() => {});
           }
-        },
-      };
+        } catch {
+          stop('relay_upload_error');
+        } finally {
+          sending = false;
+        }
+      }
+      async function start() {
+        if (typeof MediaRecorder !== 'function' || !MediaRecorder.isTypeSupported(preferred)) {
+          throw Error('unsupported_webm');
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        let info;
+        try {
+          const res = await fetch('/api/watch/start', {
+            method: 'POST', signal: controller.signal,
+            headers: { 'content-type': 'application/json', ...(watchId && { 'x-watch-key': uploadKey }) },
+            body: JSON.stringify({ peerId, sessionId, mime: preferred, replaceId: watchId || undefined }),
+          });
+          if (!res.ok) throw Error('watch_start_failed');
+          info = await res.json();
+        } finally {
+          clearTimeout(timer);
+        }
+        watchId = info.id;
+        uploadKey = info.uploadKey;
+        canReplace = info.canReplace === true;
+        if (closed || stopped) return release();
+        // Leave room for WebM overhead and variable-size keyframes. Defaults cover older servers.
+        const rate = Number(info.uploadBytesPerSecond) > 0 ? info.uploadBytesPerSecond : 640 * 1024;
+        const bitsPerSecond = recordingBps = Math.min(recordingBps, Math.floor(rate * 8 * 0.8));
+        const partSize = Math.min(384 * 1024, Number(info.maxUploadBytes) > 0 ? info.maxUploadBytes : 384 * 1024);
+        recorder = new MediaRecorder(stream, { mimeType: preferred, bitsPerSecond });
+        recorder.onerror = () => stop('relay_recording_error');
+        recorder.onstop = () => stop('relay_recording_error');
+        recorder.ondataavailable = ({ data }) => {
+          if (stopped || closed || !data?.size) return;
+          const at = performance.now();
+          if (queuedBytes + data.size > 4 * 1024 * 1024 || queue.length + Math.ceil(data.size / partSize) > 24 ||
+              (queue.length && at - queue[0].at > maxAge)) return stop('relay_backlog');
+          // Synchronous Blob slices preserve recorder event order without copying to JS buffers.
+          queuedBytes += data.size;
+          for (let off = 0; off < data.size; off += partSize) {
+            queue.push({ blob: data.slice(off, off + partSize), at });
+          }
+          void drain();
+        };
+        recorder.start(450);
+        onStats({ perViewerBitrateBps: bitsPerSecond, codec: 'VP8', limitation: reductions ? 'bandwidth' : '' });
+      }
+      start().catch(() => stop('relay_start_error'));
+      return { stop };
     }
-
     if (transport === 'relay') {
       relayHandle = startRelayUpload();
     }
@@ -585,98 +653,108 @@
         } catch {}
       }, 2000);
     } else {
-      let timer = null, ms = null, sb = null, urlObj = '', seq = -1, watchId = '', initDone = false;
+      let timer = null, sb = null, urlObj = '', seq = -1, watchId = '', initDone = false;
       const abortCtrl = new AbortController();
-      const chunks = [];
-      function flush() {
-        if (!sb || sb.updating || !chunks.length || closed) return;
-        try {
-          sb.appendBuffer(chunks.shift());
-        } catch {
-          chunks.length = 0;
+      const request = url => fetch(url, { cache: 'no-store',
+        signal: AbortSignal.any([abortCtrl.signal, AbortSignal.timeout(6000)]) });
+
+      function reset() {
+        sb = null;
+        watchId = '';
+        initDone = false;
+        if (urlObj) {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+          URL.revokeObjectURL(urlObj);
+          urlObj = '';
         }
+      }
+      function catchUp() {
+        if (closed || !sb?.buffered.length) return;
+        const end = sb.buffered.end(sb.buffered.length - 1);
+        if (end - video.currentTime > 3.5 || video.currentTime < sb.buffered.start(0)) {
+          video.currentTime = Math.max(sb.buffered.start(sb.buffered.length - 1), end - 1.2);
+        }
+      }
+      function open(st) {
+        reset();
+        const anchor = st.anchors?.at(-1);
+        if (!anchor || !window.MediaSource?.isTypeSupported(st.mime)) return;
+        watchId = st.id;
+        seq = anchor.seq;
+        const source = new MediaSource();
+        const url = urlObj = URL.createObjectURL(source);
+        video.srcObject = null;
+        source.addEventListener('sourceopen', () => {
+          if (closed || url !== urlObj || source.readyState !== 'open') return;
+          try {
+            sb = source.addSourceBuffer(st.mime);
+            sb.mode = 'segments';
+            sb.addEventListener('updateend', catchUp);
+            sb.addEventListener('error', () => { if (url === urlObj) reset(); }, { once: true });
+          } catch { reset(); }
+        }, { once: true });
+        video.src = url;
+        video.play().catch(() => {});
       }
       async function poll() {
         if (closed) return;
+        let delay = 450;
         try {
-          const res = await fetch('/api/watch/status', { cache: 'no-store', signal: abortCtrl.signal });
+          const res = await request('/api/watch/status');
           if (!res.ok || closed) return;
           const st = await res.json();
-          if (!st.active || !st.ready || closed) return;
-          if (watchId !== st.id) {
-            watchId = st.id;
-            initDone = false;
-            chunks.length = 0;
-            seq = Math.max(0, st.lastSeq - 2);
-            if (!window.MediaSource || !MediaSource.isTypeSupported(st.mime)) return;
-            sb?.removeEventListener('updateend', flush);
-            sb = null;
-            if (urlObj) {
-              URL.revokeObjectURL(urlObj);
-              urlObj = '';
-            }
-            ms = new MediaSource();
-            urlObj = URL.createObjectURL(ms);
-            video.srcObject = null;
-            video.src = urlObj;
-            ms.addEventListener('sourceopen', () => {
-              if (closed || ms.readyState !== 'open') return;
-              sb = ms.addSourceBuffer(st.mime);
-              sb.mode = 'segments';
-              sb.addEventListener('updateend', flush);
-              flush();
-            }, { once: true });
-            video.play().catch(() => {});
+          if (closed) return;
+          if (!st.active || !st.ready) {
+            if (watchId && watchId !== st.id) reset();
+            return;
           }
-          if (sb && !initDone) {
-            const initRes = await fetch(`/api/watch/init?id=${encodeURIComponent(watchId)}`, { cache: 'no-store', signal: abortCtrl.signal });
-            if (initRes.ok) {
-              chunks.push(await initRes.arrayBuffer());
-              initDone = true;
-              flush();
-            }
+          if (watchId !== st.id || seq < st.firstSeq) {
+            open(st);
+            delay = 100;
+            return;
           }
-          if (sb && initDone && seq <= st.lastSeq) {
-            const cRes = await fetch(`/api/watch/chunk?id=${encodeURIComponent(watchId)}&seq=${seq}&count=4`, { cache: 'no-store', signal: abortCtrl.signal });
-            if (cRes.ok) {
-              const nextHeader = Number(cRes.headers.get('x-watch-next-seq'));
-              chunks.push(await cRes.arrayBuffer());
-              if (Number.isFinite(nextHeader) && nextHeader > seq) seq = nextHeader;
-              else seq++;
-              if (video.buffered.length) {
-                const end = video.buffered.end(video.buffered.length - 1);
-                if (end - video.currentTime > 3.5) video.currentTime = end - 1.2;
-              }
-              flush();
-              onReady(null);
-            } else if (cRes.status === 410) {
-              seq = Math.max(0, st.lastSeq - 1);
-            }
+          // At most one append in flight. Download only when the decoder can accept the next bytes.
+          if (!sb || sb.updating) return;
+          const target = sb;
+          if (initDone && target.buffered.length && video.currentTime - target.buffered.start(0) > 25) {
+            target.remove(0, video.currentTime - 15);
+            delay = 100;
+            return;
           }
-        } catch {}
+          if (initDone && seq > st.lastSeq) return;
+          const path = initDone ? 'chunk' : 'init';
+          const suffix = initDone ? `&seq=${seq}&count=4` : '';
+          const part = await request(`/api/watch/${path}?id=${encodeURIComponent(watchId)}${suffix}`);
+          if (!part.ok) {
+            if (part.status === 410 && target === sb) reset();
+            return;
+          }
+          const bytes = await part.arrayBuffer();
+          if (closed || target !== sb) return;
+          try { target.appendBuffer(bytes); } catch { reset(); return; }
+          if (initDone) {
+            const next = Number(part.headers.get('x-watch-next-seq'));
+            seq = Number.isSafeInteger(next) && next > seq ? next : seq + 1;
+            onReady(null);
+          }
+          initDone = true;
+          if (seq <= st.lastSeq) delay = 80;
+        } catch (error) {
+          if (!closed && (error.name === 'TimeoutError' || error.name === 'AbortError')) reset();
+        }
         finally {
-          if (!closed) timer = setTimeout(poll, 450);
+          if (!closed) timer = setTimeout(poll, delay);
         }
       }
       void poll();
       relayStop = () => {
         clearTimeout(timer);
         abortCtrl.abort();
-        sb?.removeEventListener('updateend', flush);
-        sb = null;
-        ms = null;
-        if (video) {
-          video.pause();
-          video.removeAttribute('src');
-          video.load();
-        }
-        if (urlObj) {
-          URL.revokeObjectURL(urlObj);
-          urlObj = '';
-        }
+        reset();
       };
     }
-
     async function handleSignal(msg) {
       if (closed || transport !== 'p2p' || !pc || msg?.sessionId !== sessionId || msg?.from !== sharerId) return;
       try {

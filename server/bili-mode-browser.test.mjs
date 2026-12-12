@@ -9,14 +9,37 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-// The production broadcast page is served unchanged; the remote iframe alone is
-// replaced at the network boundary. No platform credentials or media URLs are used.
+// The production broadcast page runs with offline iframe and stream fixtures.
 test('Chinese programme uses an offline Bilibili player fixture', {timeout:45000}, async t => {
   const exe=process.env.CHROME_BIN || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
   if(!existsSync(exe)){t.skip('Set CHROME_BIN to a Chromium browser');return;}
   const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+  let direct = false;
   const server=http.createServer(async(req,res)=>{
     const name=decodeURIComponent(new URL(req.url,'http://localhost').pathname).slice(1);
+    if (direct && name === 'api/bili-advent') {
+      res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({
+        state:'live', qn:10000, url:'https://fixture.invalid/original.m3u8',
+      }));
+      return;
+    }
+    if (direct && name === 'vendor/hls-1.6.13.min.js') {
+      res.writeHead(200,{'content-type':'text/javascript'}).end(`
+        window.Hls=class {
+          static Events={ERROR:'error'};
+          static isSupported(){return true}
+          on(){}
+          attachMedia(v){this.v=v}
+          loadSource(url){
+            window.resolvedUrl=url;
+            const c=document.createElement('canvas');c.width=640;c.height=360;
+            c.getContext('2d').fillRect(0,0,640,360);
+            this.v.srcObject=c.captureStream(10);
+          }
+          destroy(){}
+        };`);
+      return;
+    }
     const file=path.resolve(root,name);
     if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return;}
     try {const body=await readFile(file);res.writeHead(200,{'Content-Type':name.endsWith('.js')?'text/javascript':'text/html'}).end(body);}
@@ -97,4 +120,16 @@ test('Chinese programme uses an offline Bilibili player fixture', {timeout:45000
   assert.equal(new URL(advent.url).searchParams.get('cid'),'1883358196');
   assert.deepEqual(advent.commands.filter(c => c.type === 'switchQuality').map(c => c.value),['10000']);
   assert.ok(advent.commands.some(c => c.type === 'setDanmaku' && c.value.display && c.value.density === 25 && c.value.area === 25 && c.value.opacity === 75));
+  const beforeDirect = fixtureRequests;
+  direct = true;
+  await call('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/huya-source.html?lang=bili1883358196&roomChannel=1&direct=1`});
+  const source = await run(`(async () => {
+    for (let i=0; i<120 && !document.querySelector('#player video[data-playing]'); i++) {
+      await new Promise(r=>setTimeout(r,50));
+    }
+    return { url:window.resolvedUrl, width:document.querySelector('#player video')?.videoWidth,
+      iframe:!!document.querySelector('#player iframe'), qualityCommands:fixtureCommands.filter(c=>c.type==='switchQuality').length };
+  })()`);
+  assert.deepEqual(source,{url:'https://fixture.invalid/original.m3u8',width:640,iframe:false,qualityCommands:0});
+  assert.equal(fixtureRequests,beforeDirect,'server-resolved playback must not also open a platform player');
 });

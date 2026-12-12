@@ -220,7 +220,7 @@ window.createHuyaProgramme = function ({stage, status, announce, volume, confirm
         flv.load();
       }).catch(fail);
     } else if (/\.m3u8(?:$|[?#])/i.test(source.url) && window.Hls?.isSupported()) {
-      hls = new window.Hls({enableWorker:false,startPosition:replayPosition() ?? -1,
+      hls = new window.Hls({enableWorker:true,startPosition:replayPosition() ?? -1,
         maxBufferLength:15,maxMaxBufferLength:30,backBufferLength:10});
       hls.on(window.Hls.Events.ERROR,(_,data)=>{
         const code = data.response?.code;

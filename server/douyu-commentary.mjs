@@ -1,5 +1,6 @@
 import { spawn, execFile } from 'node:child_process';
-import { createReadStream, mkdtempSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -13,8 +14,11 @@ const REAL_ROOM = `https://www.douyu.com/${ROOM_ID}`;
 const STATUS_URL = `https://www.douyu.com/betard/${ROOM_ID}`;
 const ROOT = '/api/commentary/';
 const WINDOW = 92;
+export const commentaryFrameRate = 4;
 const FRAME_BYTES = 16 * 9;
 const BODY_LIMIT = 12 * 1024;
+const MATCH_BURST = 50;
+const MATCHES_PER_SECOND = 8;
 const run = promisify(execFile);
 
 export async function getDouyuRoomStatus(fetchPage = fetch, signal) {
@@ -58,7 +62,7 @@ export function commentaryFfmpegArgs(input, generation) {
     '-f', 'segment', '-segment_format', 'mpegts', '-segment_format_options', 'mpegts_copyts=1',
     '-segment_time', '2', '-segment_list_size', String(WINDOW), '-segment_list', 'segments.csv',
     '-segment_list_type', 'csv', `segment-${generation}-%d.ts`,
-    '-map', '0:v:0', '-vf', 'fps=2,scale=16:9:flags=area,format=gray,showinfo',
+    '-map', '0:v:0', '-vf', `fps=${commentaryFrameRate},scale=16:9:flags=area,format=gray,showinfo`,
     '-c:v', 'rawvideo', '-threads:v', '1', '-f', 'rawvideo', 'pipe:1'];
 }
 
@@ -121,22 +125,34 @@ export function createDouyuCommentary({
   let timer;
   let idleTimer;
   let closed = false;
-  let matches = [];
+  let tokens = MATCH_BURST, refilled = performance.now();
 
   function finish(session) {
     if (active === session) {
       active = undefined;
       if (!closed && timer && room.online !== false) state = 'unavailable';
     }
-    try { rmSync(session.directory, { recursive: true, force: true }); } catch {}
+    void rm(session.directory, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
   }
 
   function refreshSegments(session) {
-    let next;
+    // FFmpeg completes a segment every two seconds. One read serves the entire burst of viewers.
+    if (session.reading) return session.reading;
+    if (performance.now() < session.readAfter) return;
+    session.reading = readIndex(session).finally(() => {
+      session.readAfter = performance.now() + 250;
+      session.reading = null;
+    });
+    return session.reading;
+  }
+
+  async function readIndex(session) {
+    let csv;
     try {
-      next = parseCommentarySegments(readFileSync(join(session.directory, 'segments.csv'), 'utf8'),
-        session.generation, session.firstAudioStart);
+      csv = await readFile(join(session.directory, 'segments.csv'), 'utf8');
     } catch { return; }
+    if (active !== session || !room.online || csv === session.csv) return;
+    const next = parseCommentarySegments(csv, session.generation, session.firstAudioStart);
     if (!next.length) return;
     if (next[0].seq === 0) {
       // FFmpeg starts the first CSV row at zero even when AAC begins later than video.
@@ -159,19 +175,29 @@ export function createDouyuCommentary({
     // Keep one previously published segment around for an in-flight request.
     while (session.pruned < first - 1) {
       const old = `segment-${session.generation}-${session.pruned++}.ts`;
-      try { unlinkSync(join(session.directory, old)); } catch {}
+      void unlink(join(session.directory, old)).catch(() => {});
     }
     if (session.segments.at(-1)?.seq !== next.at(-1).seq) session.lastProgress = Date.now();
     session.segments = next;
+    session.segmentSeconds = next.map(({ seq, start }) => ({ seq, start }));
+    session.csv = csv;
   }
 
-  function start(input) {
+  async function start(input, signal) {
     const generation = randomUUID().replaceAll('-', '');
-    const directory = mkdtempSync(join(tmpdir(), 'guansai-commentary-'));
-    const child = spawn(ffmpeg, commentaryFfmpegArgs(input, generation), {
-      cwd: directory, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
-    });
-    const session = { generation, directory, child, frames: [], segments: [], pruned: 0, lastProgress: Date.now() };
+    const directory = await mkdtemp(join(tmpdir(), 'guansai-commentary-'));
+    let child;
+    try {
+      signal.throwIfAborted();
+      child = spawn(ffmpeg, commentaryFfmpegArgs(input, generation), {
+        cwd: directory, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
+      });
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true });
+      throw error;
+    }
+    const session = { generation, directory, child, frames: [], segments: [], pruned: 0,
+      lastProgress: Date.now(), readAfter: 0 };
     active = session;
     state = 'starting';
     let buffer = Buffer.alloc(0);
@@ -182,7 +208,7 @@ export function createDouyuCommentary({
         const time = times.shift();
         const gray = pixels.shift();
         if (time >= 0 && (session.frames.at(-1)?.time ?? -1) < time) session.frames.push({ time, gray });
-        while (session.frames.length > WINDOW * 4 || time - session.frames[0]?.time > WINDOW * 2) session.frames.shift();
+        while (session.frames.length > WINDOW * 2 * commentaryFrameRate || time - session.frames[0]?.time > WINDOW * 2) session.frames.shift();
       }
       if (pixels.length > 64 || times.length > 64) child.kill();
     }
@@ -223,11 +249,12 @@ export function createDouyuCommentary({
         state = 'unavailable';
         active?.child.kill();
       } else if (active) {
-        refreshSegments(active);
-        if (Date.now() - active.lastProgress > 30_000) active.child.kill();
+        const session = active;
+        await refreshSegments(session);
+        if (session === active && Date.now() - session.lastProgress > 30_000) session.child.kill();
       } else if (enabled) {
         const source = mediaUrl ? httpsSource(mediaUrl) : await resolveMedia(streamlink, attempt.signal);
-        if (!closed && !attempt.signal.aborted) start(source);
+        if (!closed && !attempt.signal.aborted) await start(source, attempt.signal);
       } else {
         state = 'unavailable';
       }
@@ -239,7 +266,6 @@ export function createDouyuCommentary({
   }
 
   function status() {
-    if (active && room.online === true) refreshSegments(active);
     const segments = active?.segments ?? [];
     const live = room.online === true && segments.length >= 3 &&
       Date.now() - active.lastProgress <= 15_000;
@@ -248,7 +274,7 @@ export function createDouyuCommentary({
       generation: active?.generation ?? null, audioUrl: live ? ROOT + 'live.m3u8' : null,
       mediaSequence: live ? segments[0].seq : null, mediaStartSeconds: live ? segments[0].start : null,
       liveEdgeSeconds: live ? segments.at(-1).end : null,
-      segmentSeconds: live ? segments.map(({ seq, start }) => ({ seq, start })) : []
+      segmentSeconds: live ? active.segmentSeconds : []
     };
   }
 
@@ -281,18 +307,24 @@ export function createDouyuCommentary({
       idleTimer = setTimeout(stop, viewerTimeoutMs);
       idleTimer.unref();
     }
+    // Segments are addressed from the last published playlist and need no index read.
+    if (active && room.online === true && req.method === 'GET' && ['status', 'live.m3u8'].includes(resource)) {
+      await refreshSegments(active);
+    }
     const snapshot = status();
     if (req.method === 'GET' && resource === 'status') {
       json(res, 200, snapshot);
     } else if (req.method === 'POST' && resource === 'match') {
-      const now = Date.now();
-      matches = matches.filter(time => now - time < 1000);
-      if (matches.length >= 8 || Number(req.headers['content-length']) > BODY_LIMIT) {
+      const now = performance.now();
+      // One simultaneous request per seat, retaining the previous sustained worker budget.
+      tokens = Math.min(MATCH_BURST, tokens + (now - refilled) * MATCHES_PER_SECOND / 1000);
+      refilled = now;
+      if (tokens < 1 || Number(req.headers['content-length']) > BODY_LIMIT) {
         req.resume();
-        json(res, matches.length >= 8 ? 429 : 413, { ok: false, reason: 'request-limit' });
+        json(res, tokens < 1 ? 429 : 413, { ok: false, reason: 'request-limit' });
         return true;
       }
-      matches.push(now);
+      tokens--;
       let body;
       try { body = await readMatch(req); } catch {
         json(res, 400, { ok: false, reason: 'invalid-frames' });

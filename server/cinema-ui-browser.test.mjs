@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {browserGraphics,isolatedRoomEnv,outsideViewerFixture} from './fixtures/local-room.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -9,18 +10,18 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const require=createRequire(import.meta.url);
-const {chromium}=require(require.resolve('playwright',{paths:[process.cwd(),process.env.CODEX_MCP_NODE_PATH]}));
+const {chromium}=require(require.resolve('playwright',{paths:[process.cwd(),process.env.CODEX_MCP_NODE_PATH].filter(Boolean)}));
 test('cinema HUD, inventory defaults and fullscreen room control', {timeout:120000},async t=>{
  const data=await mkdtemp(path.join(tmpdir(),'cinema-ui-test-'));t.after(()=>rm(data,{recursive:true,force:true}));
  const probe=createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');const port=probe.address().port;await new Promise(r=>probe.close(r));
  const origin='http://127.0.0.1:'+port,id='76124903',password='local-only-test';
- const server=spawn(process.execPath,[fileURLToPath(new URL('room.mjs',import.meta.url))],{env:{...process.env,ROOM_PORT:String(port),ROOM_ID:id,ROOM_DATA_DIR:data,ROOM_PASSWORD:password,ROOM_PUBLIC_URL:''},windowsHide:true,stdio:['ignore','pipe','inherit']});
+ const server=spawn(process.execPath,[fileURLToPath(new URL('room.mjs',import.meta.url))],{env:isolatedRoomEnv({ROOM_PORT:String(port),ROOM_ID:id,ROOM_DATA_DIR:data,ROOM_PASSWORD:password}),windowsHide:true,stdio:['ignore','pipe','inherit']});
  t.after(async()=>{if(server.exitCode===null){const exit=once(server,'exit');server.kill();await exit;}});await once(server.stdout,'data');
- const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-renderer-backgrounding','--disable-background-timer-throttling','--disable-backgrounding-occluded-windows']});t.after(()=>browser.close());
+ const browser=await chromium.launch({executablePath:process.env.CHROME_BIN || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',args:[...browserGraphics,'--disable-renderer-backgrounding','--disable-background-timer-throttling','--disable-backgrounding-occluded-windows']});t.after(()=>browser.close());
  const ctx=await browser.newContext({viewport:{width:1440,height:810}});
  await ctx.addInitScript(()=>{try { if (!localStorage.getItem('cinema-inventory:local')) localStorage.setItem('cinema-inventory:local',JSON.stringify({items:{1:'lightboard',2:'artboard',16:'red-hat'},ticketSlot:0})); } catch {}});
  await ctx.addInitScript(()=>{window.nativeDragTargets=[];document.addEventListener('dragstart',e=>nativeDragTargets.push(e.target.tagName),true);});
- await ctx.route('**/*',async route=>{const u=new URL(route.request().url());if(u.protocol.startsWith('http') && u.origin!==origin)return route.abort();if(!u.pathname.endsWith('game.js'))return route.continue();const response=await route.fetch();let body=await response.text();body=body.replace('Math.min(scale, maxBufferSide','Math.min(.4, scale, maxBufferSide').replace('window.cinemaSettings.subscribe(applyFrameSettings);','window.gameProbe={online:()=>room.online};\nwindow.cinemaSettings.subscribe(applyFrameSettings);');await route.fulfill({response,body});});
+ await ctx.route('**/*',async route=>{const u=new URL(route.request().url());if(outsideViewerFixture(u,origin))return route.abort();if(!u.pathname.endsWith('game.js'))return route.continue();const response=await route.fetch();let body=await response.text();body=body.replace('Math.min(scale, maxBufferSide','Math.min(.4, scale, maxBufferSide').replace('window.cinemaSettings.subscribe(applyFrameSettings);','window.gameProbe={online:()=>room.online};\nwindow.cinemaSettings.subscribe(applyFrameSettings);');await route.fulfill({response,body});});
  const page=await ctx.newPage(), errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(origin+'/r/'+id+'/',{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>!!window.gameProbe,{},{timeout:20000});
  const migrated=await page.evaluate(()=>JSON.parse(localStorage.getItem('cinema-inventory:local')));

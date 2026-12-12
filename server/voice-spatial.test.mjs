@@ -10,6 +10,7 @@ function harness(options = {}, mediaDevices) {
   const connections = [];
   let context;
   let rtc;
+  let capture;
   let volume = 0.7;
   let occlusion = 0;
   function parameter(value = 0) {
@@ -29,6 +30,7 @@ function harness(options = {}, mediaDevices) {
   }
   class AudioContext {
     constructor() { context = this; }
+    audioWorklet = { async addModule() {} };
     state = 'suspended';
     currentTime = 0;
     destination = node();
@@ -57,9 +59,15 @@ function harness(options = {}, mediaDevices) {
     addTransceiver() {}
     close() {}
   }
-  const window = {AudioContext, RTCPeerConnection, addEventListener() {}, removeEventListener() {}};
+  class AudioWorkletNode {
+    constructor() {
+      capture = node({port: {postMessage() {}, close() {}}});
+      return capture;
+    }
+  }
+  const window = {AudioContext, AudioWorkletNode, RTCPeerConnection, addEventListener() {}, removeEventListener() {}};
   runInNewContext(script, {
-    window, RTCPeerConnection, ArrayBuffer, Map, URL, performance, setTimeout, clearTimeout,
+    window, AudioWorkletNode, RTCPeerConnection, ArrayBuffer, Map, URL, performance, setTimeout, clearTimeout,
     navigator: {userActivation: {isActive: true}, mediaDevices},
     MediaStream: class {},
     document: {
@@ -76,6 +84,7 @@ function harness(options = {}, mediaDevices) {
     voice: window.createRoomVoice({sendFallback() {}, getPeerVolume: () => volume, occlusion: () => occlusion, ...options}),
     buffers, connections,
     get rtc() { return rtc; },
+    emitPcm() { capture.port.onmessage({ data: new ArrayBuffer(1280) }); },
     advance() { context.currentTime += 0.2; },
     setVolume(value) { volume = value; },
     setOcclusion(value) { occlusion = value; },
@@ -288,6 +297,34 @@ test('RTC and queued PCM share an exact distance mute while peer volume and occl
   } finally {
     voice.close();
   }
+});
+
+test('PCM is uploaded once when advertised and reverts to directed frames after reconnect', async () => {
+  const sent = [];
+  const track = {readyState:'live',enabled:true,addEventListener(){},stop(){this.readyState='ended';}};
+  const rig = harness({sendPcm: id => sent.push(id)}, {
+    getUserMedia: async () => ({getTracks:()=>[track],getAudioTracks:()=>[track]}),
+  });
+  const {voice} = rig;
+  const shared = '*'.repeat(36);
+  const ids = Array.from({length:13},(_,i)=>String(i).padStart(36,'0'));
+  try {
+    for (const destination of [shared, undefined]) {
+      voice.setIdentity('self', [], destination);
+      voice.setPeers(ids, new Set(['self']));
+      assert.ok(await voice.setMode('open'));
+      await new Promise(setImmediate);
+      rig.emitPcm();
+      assert.deepEqual(sent, []);
+      for(const from of ids) await voice.handleSignal({from,enabled:true});
+      rig.emitPcm();
+      assert.deepEqual(sent.splice(0), destination ? [shared] : ids);
+      for(const from of ids) await voice.handleSignal({from,enabled:false});
+      rig.emitPcm();
+      assert.deepEqual(sent, []);
+      voice.setIdentity('');
+    }
+  } finally { voice.close(); }
 });
 
 test('private pairs subscribe to PCM without constructing RTC in either join order', async () => {

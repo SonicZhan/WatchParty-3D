@@ -229,10 +229,13 @@ export async function createHostConsole({
         roomId,
       };
     }
+    const [manual, biliAuth, show] = await Promise.all([
+      optionalFile(huyaManualFile), getBiliAuthStatus(), getShow(),
+    ]);
     const members = listMembers();
     const publicOrigin = getPublicOrigin();
     const roomPath = `/r/${roomId}/`;
-    const huyaManualUrl = ((await optionalFile(huyaManualFile)) || '').trim();
+    const huyaManualUrl = (manual || '').trim();
     return {
       ok: true,
       authorized: true,
@@ -252,11 +255,11 @@ export async function createHostConsole({
         lanUrls: getLanUrls().map(ip => `http://${ip}:${port}${roomPath}`),
         hideIpOption: Boolean(getHideIpOption()),
       },
-      biliAuth: await getBiliAuthStatus(),
+      biliAuth,
       channel: admin.channel,
       customStream: admin.customStream,
       streams,
-      show: getShow(),
+      show,
       announcement: getAnnouncement(),
       members,
       chatCount: getChatCount(),
@@ -421,7 +424,7 @@ export async function createHostConsole({
 
     if (routePath === '/api/host/show') {
       const showName = cleanText(data?.showName, 80);
-      const showNumber = cleanText(data?.showNumber ?? getShow().showNumber, 24);
+      const showNumber = cleanText(data?.showNumber ?? (await getShow()).showNumber, 24);
       if (!showName || !showNumber) {
         return reply(res, 400, { error: 'invalid_show', message: '场次名称（1–80 字）或场次编号（1–24 字）无效' });
       }

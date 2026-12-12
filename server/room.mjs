@@ -1,12 +1,9 @@
 import http from 'node:http';
 import { isIP } from 'node:net';
 import vm from 'node:vm';
-import { once } from 'node:events';
-import { createReadStream, readFileSync } from 'node:fs';
 import { readFile, mkdir, link, unlink, writeFile, stat, rename } from 'node:fs/promises';
 import { createHmac, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { brotliCompress as brotliCb, gzip as gzipCb, constants as zlibConstants } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -21,27 +18,14 @@ import { createBiliStreamResolver, getBiliSessionStatus, saveBiliSession, clearB
 import { runSetupServer } from './room-setup.mjs';
 import { createHostConsole } from './host-console.mjs';
 import { createScreenShareController } from './screen-share.mjs';
+import { createStaticResponder } from './static-assets.mjs';
+import { createStateBatches } from './state-batches.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const commentaryPort = Number(process.env.COMMENTARY_PORT || 41733);
 const root = path.resolve(directory, '..');
 const derive = promisify(scrypt);
-const brotliCompress = promisify(brotliCb);
-const gzipCompress = promisify(gzipCb);
-const compressibleExt = new Set(['.html','.css','.js','.mjs','.json','.md','.txt','.wasm','.bin']);
-const compressedCache = new Map();
-async function compressedAsset(file, local, info, encoding) {
-  const key = encoding + ':' + file;
-  const cached = compressedCache.get(key);
-  if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.data;
-  const raw = await readFile(local);
-  const data = encoding === 'br'
-    ? await brotliCompress(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } })
-    : await gzipCompress(raw, { level: 6 });
-  if (compressedCache.size >= 128) compressedCache.delete(compressedCache.keys().next().value);
-  compressedCache.set(key, { mtimeMs: info.mtimeMs, size: info.size, data });
-  return data;
-}
+const serveStatic=createStaticResponder();
 const dataDir = path.resolve(process.env.ROOM_DATA_DIR || path.join(directory, '.local'));
 const resolveHuyaProgramme = createHuyaProgrammeResolver(fetch, Date.now, {
   readManualSource: () => readFile(path.join(dataDir, 'huya-live-url'), 'utf8'),
@@ -112,11 +96,24 @@ function displayText(value, max) {
   const text = value.normalize('NFKC').trim();
   return Array.from(text).length <= max && !/[\p{Cc}\p{Cf}]/u.test(text) ? text : '';
 }
-function currentShow() {
+let showCache;
+async function currentShow() {
   try {
-    const value = JSON.parse(readFileSync(showFile, 'utf8'));
-    if (!displayText(value.showName,80) || !displayText(value.showNumber,24)) throw Error('Invalid show.json');
-    return value;
+    // The CLI can atomically replace this file while the room is running.
+    const info = await stat(showFile,{bigint:true});
+    const key = [info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].join(':');
+    if (showCache?.key !== key) {
+      const pending = readFile(showFile,'utf8').then(text=>{
+        const value = JSON.parse(text);
+        if (!displayText(value?.showName,80) || !displayText(value?.showNumber,24)) throw Error('Invalid show.json');
+        return value;
+      }).catch(error=>{
+        if (showCache?.pending === pending) showCache = undefined;
+        throw error;
+      });
+      showCache = {key,pending};
+    }
+    return await showCache.pending;
   } catch(error) {
     if(error.code === 'ENOENT') return defaultShow;
     throw error;
@@ -124,12 +121,12 @@ function currentShow() {
 }
 if(process.argv[2] === '--set-show') {
   const showName = displayText(process.argv[3],80);
-  const showNumber = displayText(process.argv[4] ?? currentShow().showNumber,24);
+  const showNumber = displayText(process.argv[4] ?? (await currentShow()).showNumber,24);
   if(!showName || !showNumber || process.argv.length > 5) throw Error('Usage: node room.mjs --set-show "Show name" ["Show number"]');
   const temp = showFile + '.' + randomUUID() + '.tmp';
   await writeFile(temp,JSON.stringify({showName,showNumber}),{flag:'wx',mode:0o600});
   await rename(temp,showFile);
-  console.log(JSON.stringify(currentShow()));
+  console.log(JSON.stringify(await currentShow()));
   process.exit(0);
 }
 if (process.argv.includes('--show-login')) {
@@ -263,6 +260,7 @@ function cookie(req,value,lifetime,remember=false) {
 }
 function detach(p) {
   if(!members.delete(p.id)) return;
+  stateBatches.remove(p);
   for (const [id,entry] of activeMarks) {
     if (entry.mark.point.target?.id !== p.id) continue;
     clearTimeout(entry.timer);
@@ -378,7 +376,7 @@ function updateShowConfig(nextShow) {
     try {
       await writeFile(temp,JSON.stringify(nextShow),{flag:'wx',mode:0o600});
       await rename(temp,showFile);
-      return currentShow();
+      return await currentShow();
     } catch(err) {
       await unlink(temp).catch(()=>{});
       throw err;
@@ -463,12 +461,14 @@ const hostConsole=await createHostConsole({
 watch=createWatchRelay({
   members,broadcast,reply,body,session,originOK,
   channelManaged:admin.managed,
-  canStart:(req,peerId)=>screenShare.canStartRelay(req,peerId),
+  canStart:(req,peerId,sessionId)=>screenShare.canStartRelay(req,peerId,sessionId),
+  onIdle:screenShare.relayIdle,
   authorizeHost:req=>hostConsole.isAuthorized(req)
 });
 const programmeClock=createProgrammeClockRoute({members,session,body,reply,originOK});
-const huyaDanmu=createHuyaDanmu();
-const biliDanmu=createBiliDanmu();
+const getDanmuCapacity=()=>Math.max(capacity,members.size);
+const huyaDanmu=createHuyaDanmu({getCapacity:getDanmuCapacity});
+const biliDanmu=createBiliDanmu({getCapacity:getDanmuCapacity});
 const server = http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','same-origin');
@@ -676,24 +676,12 @@ const server = http.createServer(async(req,res)=>{
     if(!files.has(file) && file!=='assets/cinema/semibot.bin' &&
       !/^assets\/(?:cinema|tickets|jerseys)\/[a-zA-Z0-9_-]+\.(?:webp|png|jpg|md|json)$/.test(file)) return reply(res,404,{error:'not_found'});
     const local=path.join(root,file);
-    const info=await stat(local);
     const ext=path.extname(file);
     const contentType=mime[ext] || 'text/plain; charset=utf-8';
     const extraHeaders=file==='huya-source.html'
-      ? {'Content-Security-Policy':"default-src 'self' https: data: blob:; script-src 'self' https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline'; frame-src https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'"}
+      ? {'Content-Security-Policy':"default-src 'self' https: data: blob:; script-src 'self' https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline'; frame-src https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; worker-src 'self' blob:"}
       : {};
-    const accept=String(req.headers['accept-encoding']||'');
-    const encoding=info.size>=1024 && compressibleExt.has(ext)
-      ? (/\bbr\b/i.test(accept)?'br':/\bgzip\b/i.test(accept)?'gzip':null) : null;
-    if(encoding) {
-      const payload=await compressedAsset(file,local,info,encoding);
-      res.writeHead(200,{'content-type':contentType,'content-encoding':encoding,'vary':'Accept-Encoding','content-length':payload.length,'cache-control':'no-cache',...extraHeaders});
-      if(req.method==='HEAD') return res.end();
-      return res.end(payload);
-    }
-    res.writeHead(200,{'content-type':contentType,'content-length':info.size,'cache-control':'no-cache',...extraHeaders});
-    if(req.method==='HEAD') return res.end();
-    createReadStream(local).on('error',()=>res.destroy()).pipe(res);
+    return await serveStatic(req,res,local,contentType,extraHeaders);
   } catch(e) {
     if(!res.headersSent) reply(res,e.code==='ENOENT'?404:e.message==='too_large'?413:400,{error:e.code==='ENOENT'?'not_found':'bad_request'});
   }
@@ -765,17 +753,38 @@ server.on('upgrade',(req,socket,head)=>{
   if(req.url!=='/ws') return deny(404,'Not Found');
   if(!user) return deny(401,'Unauthorized');
   if(members.size>=capacity) return deny(503,'Room Full');
-  let show;
-  try { show=currentShow(); } catch { return deny(503,'Show Unavailable'); }
-  wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,user,show));
+  const abort=()=>socket.destroy();
+  socket.once('error',abort);
+  currentShow().then(show=>{
+    if(!socket.writable || !socket.readable || !server.listening) return abort();
+    // Another admission, logout or capacity change can complete during disk I/O.
+    if(session(req)!==user) return deny(401,'Unauthorized');
+    if(!hostOK(req)||!originOK(req,true)) return deny(403,'Forbidden');
+    if(members.size>=capacity) return deny(503,'Room Full');
+    socket.off('error',abort);
+    wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,user,show));
+  },()=>deny(503,'Show Unavailable')).catch(abort);
 });
 function brief(p) {return {id:p.id,name:p.name,voiceKey:p.user.voiceKey,hideIP:p.user.hideIP,team:p.team,avatarColor:p.avatarColor,gear:p.gear,propDesign:p.propDesign,ticket:p.ticket,seat:p.seat,state:p.state,micOpen:p.micOpen};}
-function send(p,event) {
-  if(p.ws.readyState!==WebSocket.OPEN) return;
-  if(p.ws.bufferedAmount>512*1024) {p.ws.terminate();return;}
-  p.ws.send(JSON.stringify(event));
+function canSend(p) {
+  if(p.ws.readyState!==WebSocket.OPEN) return false;
+  if(p.ws.bufferedAmount>512*1024) {p.ws.terminate();return false;}
+  return true;
 }
-function broadcast(event,exclude) {for(const p of members.values()) if(p!==exclude) send(p,event);}
+function send(p,event) {
+  stateBatches.flush();
+  if(canSend(p)) p.ws.send(JSON.stringify(event));
+}
+function broadcast(event,exclude) {
+  stateBatches.flush();
+  let payload;
+  for(const p of members.values()) {
+    if(p===exclude || !canSend(p)) continue;
+    // Reuse the UTF-8 bytes, but keep the text opcode. Binary frames are PCM.
+    payload??=Buffer.from(JSON.stringify(event));
+    p.ws.send(payload,{binary:false});
+  }
+}
 const markLifetimeMs=5000, markLimit=3, markBurst=4, marksPerSecond=4;
 const activeMarks=new Map();
 const avatarMarkParts=new Set([484,485,486,488,489,490,492,494,495,496,497,498,499,500,501,502,584,585,592,601,602,692]);
@@ -828,6 +837,8 @@ function placeMark(p,point) {
   broadcast({type:'mark',mark});
 }
 const headerBytes=36, pcmBytes=1280;
+// Reserved destination, distinct from every member UUID. Receivers still see the source UUID.
+const pcmFanoutId='*'.repeat(headerBytes);
 function newBucket(capacity) {return {tokens:capacity,last:performance.now()};}
 function take(bucket,rate,capacity,now) {
   bucket.tokens=Math.min(capacity,bucket.tokens+(now-bucket.last)*rate/1000);
@@ -839,23 +850,31 @@ function relayAudio(p,frame) {
   if(p.adminMuted) return;
   if(frame.length!==headerBytes+pcmBytes) return p.ws.close(1003,'Invalid PCM frame');
   const now=performance.now();
-  // At most 11 mono feeds of 25 packets/s, with a little room for scheduling jitter.
+  // Keep the existing input limit for clients sending separate directed frames.
   if(!take(p.pcmBudget,300,64,now))return p.ws.close(1008,'Audio rate limit');
   const targetId=frame.toString('latin1',0,headerBytes);
-  const budget=p.pcmTargets.get(targetId);
+  frame.write(p.id,0,headerBytes,'ascii');
+  if(targetId===pcmFanoutId) {
+    for(const [id,budget] of p.pcmTargets) deliverAudio(id,budget,frame,now);
+  } else {
+    deliverAudio(targetId,p.pcmTargets.get(targetId),frame,now);
+  }
+}
+function deliverAudio(targetId,budget,frame,now) {
   if(!budget || !take(budget,25,4,now))return;
   const target=members.get(targetId);
   // Drop stale voice before it can congest seat/state updates on the shared socket.
   if(!target || target.ws.readyState!==WebSocket.OPEN || target.ws.bufferedAmount>16*1024)return;
-  frame.write(p.id,0,headerBytes,'ascii');
   target.ws.send(frame,{binary:true,compress:false});
 }
 const stateBounds={x:[cinemaPlan.bounds.minX,cinemaPlan.bounds.maxX],z:[cinemaPlan.bounds.minZ,cinemaPlan.bounds.maxZ],yaw:[-Math.PI,Math.PI],speed:[0,8],stride:[-2*Math.PI,2*Math.PI],
  seated:[0,1],heldTicket:[0,1],ticketShow:[0,1],ticketInspect:[0,1],jumpHeight:[0,3],jump:[-1,1],cheer:[-1,1],turn:[-1,1],headTurn:[-1,1],stopPulse:[0,1],crouch:[0,1],speech:[0,1],gazeX:[-1,1],gazeY:[-1,1]};
+const stateFields=Object.entries(stateBounds);
+const stateBatches=createStateBatches({members,canSend,fields:[...Object.keys(stateBounds),'item','raised']});
 function position(data,hasSeat) {
   if(!data||typeof data!=='object'||!Number.isFinite(data.x)||!Number.isFinite(data.z)||!Number.isFinite(data.yaw)) return null;
   const state={};
-  for(const [k,[min,max]] of Object.entries(stateBounds)) {
+  for(const [k,[min,max]] of stateFields) {
     const v=data[k]??(k==='cheer'||k==='jump'?-1:0);
     if(!Number.isFinite(v)) return null;
     state[k]=Math.min(max,Math.max(min,v));
@@ -866,6 +885,18 @@ function position(data,hasSeat) {
   if(!hasSeat) state.seated=0;
   else {state.jumpHeight=0;state.jump=-1;}
   return state;
+}
+const blendedFields=new Set(['turn','headTurn','stopPulse','gazeX','gazeY']);
+function sameSilentPose(previous,state) {
+  // Even a constant nonzero level refreshes the client's speech timer.
+  if(state.speech!==0)return false;
+  // Client easing can continue long after movement stops. Compare to the last
+  // broadcast so small changes accumulate. Never apply a tolerance to position.
+  for(const key in state) {
+    if(state[key]===previous[key])continue;
+    if(!blendedFields.has(key) || Math.abs(state[key]-previous[key])>=1e-9)return false;
+  }
+  return true;
 }
 // Canvas exports a baseline frame with a single interleaved scan.
 function validBoardArt(uri) {
@@ -934,7 +965,7 @@ wss.on('connection',(ws,user,show)=>{
   const expiry=setTimeout(()=>endSession(p),Math.max(0,user.until-Date.now()));
   expiry.unref();
   send(p,{type:'welcome',selfId:p.id,roomId:config.id,channel:admin.channel,customStream:admin.customStream,announcement,ticket,peers:[...members.values()].map(brief),
-    iceServers:iceFor(p.id),marks:markSnapshot(performance.now()),chat:chatHistory,screenShare:screenShare.publicState()});
+    iceServers:iceFor(p.id),pcmFanoutId,stateBatch:stateBatches.offer,marks:markSnapshot(performance.now()),chat:chatHistory,screenShare:screenShare.publicState()});
   broadcast({type:'peer-join',peer:brief(p)},p);
   screenShare.handleMemberJoin(p);
   ws.on('error',()=>ws.terminate());
@@ -955,8 +986,10 @@ wss.on('connection',(ws,user,show)=>{
     const now=Date.now();
     credits=Math.min(100,credits+(now-last)*.05)-1;last=now;
     if(credits<0) return ws.close(1008,'Rate limit');
-    if(m.type==='screen-share-stop'){
-      if(screenShare.isActiveSharer(p.id)) screenShare.stopShare('stopped_by_sharer');
+    if(m.type==='state-batch'){
+      stateBatches.enable(p,m.version);
+    }else if(m.type==='screen-share-stop'){
+      if(screenShare.isActiveSharer(p.id,m.sessionId)) screenShare.stopShare('stopped_by_sharer');
     }else if(m.type==='chat'){
       if(typeof m.text!=='string')return;
       if(!take(p.chatBudget,0.5,4,performance.now()))return send(p,{type:'chat-rejected',reason:'发送太频繁，请稍等'});
@@ -1001,8 +1034,10 @@ wss.on('connection',(ws,user,show)=>{
       if(now<nextState)return;
       const state=position(m.state,p.seat!==null);
       if(!state)return;
-      nextState=now+35;p.state=state;
-      broadcast({type:'state',id:p.id,state},p);
+      nextState=now+35;
+      if(sameSilentPose(p.state,state))return;
+      p.state=state;
+      stateBatches.publish(p,state);
     }else if(m.type==='mark'){
       placeMark(p,m.point);
     }else if(m.type==='seat'){

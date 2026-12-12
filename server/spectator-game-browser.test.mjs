@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {browserGraphics,isolatedRoomEnv,outsideViewerFixture} from './fixtures/local-room.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -10,6 +11,7 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {installPoseProbe,measurePoses} from './fixtures/pose-latency.mjs';
 
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const require=createRequire(import.meta.url);
@@ -41,8 +43,18 @@ const placement = `
   window.gameProbe={
     online:()=>room.online,
     first:()=>view==='first',
+    boardImage(index,item) {
+      const root=observedAvatars[index]?.avatar.root.getObjectByName('spectator-'+item);
+      const faces=[];
+      root?.traverse(node=>{
+        const image=node.material?.map?.image;
+        if (node.isMesh && image instanceof HTMLCanvasElement) faces.push(image);
+      });
+      if(faces.length!==2 || faces[0]!==faces[1]) throw Error('Expected a shared front/back board texture');
+      return faces[0];
+    },
     painted(index,item){
-      const image=observedAvatars[index].avatar.root.getObjectByName('spectator-'+item).children[0].material[4].map.image;
+      const image=this.boardImage(index,item);
       const g=image.getContext('2d');
       const badge=item==='lightboard', bytes=badge ? g.getImageData(20,54,102,110).data : g.getImageData(120,10,270,202).data;
       let count=0;
@@ -53,14 +65,12 @@ const placement = `
     },
     photograph(){renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);renderer.render(scene,camera);},
     colors(index){
-      const image=observedAvatars[index].avatar.root.getObjectByName('spectator-artboard').children[0].material[4].map.image;
+      const image=this.boardImage(index,'artboard');
       const g=image.getContext('2d');
       return [[160,55],[350,168]].map(([x,y])=>Array.from(g.getImageData(x,y,1,1).data).slice(0,3)).flat();
     },
     texture(index,item){
-      const mesh=observedAvatars[index]?.avatar.root.getObjectByName('spectator-'+item)?.children[0];
-      const image=mesh?.material?.[4]?.map?.image;
-      if(!image)return '';
+      const image=this.boardImage(index,item);
       const bytes=image.getContext('2d').getImageData(0,0,image.width,image.height).data;
       let hash=2166136261;
       for(const byte of bytes)hash=Math.imul(hash^byte,16777619);
@@ -88,39 +98,48 @@ test('two clients equip, wave and edit boards after migrating a legacy inventory
   const socket=createServer();socket.listen(0,'127.0.0.1');await once(socket,'listening');
   const port=socket.address().port;await new Promise(r=>socket.close(r));
   const origin='http://127.0.0.1:'+port, id='76124903', password='local-only-test';
+  const mode=process.env.CINEMA_POSE_PROBE;
+  const count=mode ? Number(process.env.CINEMA_POSE_VIEWERS || 12) : 12;
   const server=spawn(process.execPath,[fileURLToPath(new URL('room.mjs',import.meta.url))],{
-    env:{...process.env,ROOM_PORT:String(port),ROOM_ID:id,ROOM_DATA_DIR:tmp,ROOM_PASSWORD:password,ROOM_PUBLIC_URL:''},
+    env:isolatedRoomEnv({ROOM_CAPACITY:String(count),ROOM_PORT:String(port),ROOM_ID:id,ROOM_DATA_DIR:tmp,ROOM_PASSWORD:password}),
     windowsHide:true,stdio:['ignore','pipe','inherit']
   });
   t.after(async()=>{if(server.exitCode===null){const exited=once(server,'exit');server.kill();await exited;}});
   await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Test room startup failed');})]);
   const browser=await playwright.chromium.launch({executablePath:executable,args:[
-    '--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-networking',
+    ...browserGraphics,
+    '--disable-background-networking',
     '--disable-renderer-backgrounding','--disable-background-timer-throttling','--disable-backgrounding-occluded-windows'
   ]});
   t.after(()=>browser.close());
   async function join(name){
     const ctx=await browser.newContext({viewport:{width:890,height:620}});
+    if(mode) await ctx.addInitScript(installPoseProbe,mode==='legacy');
     await ctx.route('**/*',async route=>{
       const u=new URL(route.request().url());
-      if(u.protocol.startsWith('http') && u.origin!==origin)return route.abort();
+      if(outsideViewerFixture(u,origin))return route.abort();
       if(!['game.js','avatar.js'].includes(u.pathname.split('/').pop()))return route.continue();
       const response=await route.fetch();
       let body=await response.text();
       if(u.pathname.endsWith('avatar.js'))body+=observeAvatars;
       else body=body.replace('Math.min(scale, maxBufferSide','Math.min(.45, scale, maxBufferSide')
         .replace('window.cinemaSettings.subscribe(applyFrameSettings);',placement+'\nwindow.cinemaSettings.subscribe(applyFrameSettings);');
+      if(mode && u.pathname.endsWith('game.js')) body=body.replace('recordFrame(now);',
+        'window.poseProbe.rendered(observedAvatars[1]?.latest);recordFrame(now);');
       await route.fulfill({response,body});
     });
     await ctx.addInitScript(()=>{
+      if (window !== window.top || localStorage.getItem('cinema-inventory:local')) return;
       localStorage.setItem('cinema-inventory:local',JSON.stringify({items:{1:'lightboard',2:'artboard',3:'sword',16:'red-hat'},ticketSlot:0}));
     });
     const page=await ctx.newPage(), errors=[];
     page.designFrames=[];
+    page.receivedPoses=0;
     page.on('websocket',ws=>{
       for(const event of ['framesent','framereceived'])ws.on(event,({payload})=>{
         if(typeof payload!=='string' || !payload.startsWith('{'))return;
         const m=JSON.parse(payload);
+        if (event==='framereceived' && m.type==='states') page.receivedPoses+=m.rows.length;
         if(m.type==='prop-design')page.designFrames.push([event,m.design.art.length,createHash('sha256').update(m.design.art).digest('hex')]);
       });
     });
@@ -128,10 +147,15 @@ test('two clients equip, wave and edit boards after migrating a legacy inventory
     await page.goto(origin+'/r/'+id+'/',{waitUntil:'domcontentloaded'});
     try { await page.waitForFunction(()=>!!window.gameProbe,{},{timeout:20000}); }
     catch(e){throw Error('Missing game probe: '+errors.join(' | ')+' '+await page.locator('#failure').textContent());}
-    assert.deepEqual(await page.evaluate(()=>{
-      const {items,ticketSlot}=JSON.parse(localStorage.getItem('cinema-inventory:local'));
-      return {boards:[items[1],items[2]],empty:items[3]===undefined,hat:items[16],ticketSlot};
-    }),{boards:['lightboard','artboard'],empty:true,hat:'red-hat',ticketSlot:0});
+    const {items,ticketSlot,version}=await page.evaluate(()=>JSON.parse(localStorage.getItem('cinema-inventory:local')));
+    assert.equal(version,2);
+    assert.equal(ticketSlot,8);
+    assert.equal(items[16],'red-hat');
+    for (const slot of [1,2,3]) assert.equal(items[slot],undefined);
+    for (const board of ['lightboard','artboard']) {
+      assert.equal(Object.entries(items).filter(([slot,id])=>Number(slot)>=9 && id===board).length,1);
+    }
+    assert.ok(!Object.values(items).includes('sword'));
     await page.locator('#room-dialog[open]').waitFor();
     await page.fill('#room-name-input',name);
     await page.fill('#room-password',password);
@@ -146,6 +170,22 @@ test('two clients equip, wave and edit boards after migrating a legacy inventory
     return page;
   }
   const [a,b]=await Promise.all([join('Player A'),join('Player B')]);
+  // Admission switches to the player's room profile. Equip from storage via the same UI as a viewer.
+  await a.locator('#game').focus();
+  await a.keyboard.press('Tab');
+  await a.locator('#inventory-dialog[open]').waitFor();
+  for (const [slot,item] of [[1,'lightboard'],[2,'artboard']]) {
+    const src=a.locator('#inventory-storage .item-slot').filter({has:a.locator('[data-item="'+item+'"]')});
+    const dst=a.locator('#inventory-hotbar .item-slot[data-slot="'+slot+'"]');
+    const from=await src.boundingBox(), to=await dst.boundingBox();
+    await a.mouse.move(from.x+from.width/2,from.y+from.height/2);
+    await a.mouse.down();
+    await a.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:8});
+    await a.mouse.up();
+    assert.equal(await dst.locator('[data-item]').getAttribute('data-item'),item);
+  }
+  await a.locator('#inventory-close').click();
+  await a.locator('#game').focus();
   const [startA,startB]=await Promise.all([a.evaluate(()=>gameProbe.place(0)),b.evaluate(()=>gameProbe.place(.7))]);
   assert.ok(Math.abs(startA[1]+.7-startB[1])<.001);
   assert.ok(await a.evaluate(()=>gameProbe.first()),'first-person camera selected');
@@ -161,6 +201,7 @@ test('two clients equip, wave and edit boards after migrating a legacy inventory
     await Promise.all([state(a,true,item,false),state(b,false,item,false)]);
     await a.mouse.move(445,303);
     assert.equal(await a.evaluate(()=>document.elementFromPoint(445,303).id),'game');
+    if(mode && item==='lightboard') await measurePoses(t,{a,b,origin,id,password,mode,count});
     await a.mouse.down();
     await Promise.all([state(a,true,item,true),state(b,false,item,true)]);
     await a.mouse.up();
@@ -223,4 +264,6 @@ test('two clients equip, wave and edit boards after migrating a legacy inventory
   }
   await a.keyboard.press('4');
   assert.equal(await a.evaluate(()=>window.ticketInventory.heldItem()),'');
+  if(mode==='legacy')assert.equal(b.receivedPoses,0);
+  else assert.ok(b.receivedPoses>0,'room client negotiated batched pose updates');
 });

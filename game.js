@@ -1743,6 +1743,49 @@
   document.addEventListener('fullscreenchange', resetFpsCounter);
   let syncToDisplay, fpsLimit, last = 0, nextFrame = 0;
   let animationRequest = null, timerRequest = null;
+  const vsyncSamples = [];
+  let lastVsync = 0, vsyncPeriod = 0, lastRendered = 0, sampleTick = 0;
+  const frameEffectiveEl = document.getElementById('settings-frame-effective');
+  let lastFrameEffective = '';
+
+  function vsyncDivisor() {
+    if (!fpsLimit || !vsyncPeriod) return 1;
+    return Math.max(1, Math.ceil(1000 / vsyncPeriod / (fpsLimit * 1.18) - 1e-3));
+  }
+
+  function updateFrameEffective() {
+    if (!frameEffectiveEl) return;
+    let text;
+    if (!syncToDisplay) {
+      text = '计时器调度，帧间隔可能不均；推荐开启垂直同步';
+    } else if (!vsyncPeriod) {
+      text = '正在测算显示器刷新率…';
+    } else {
+      const hz = Math.round(1000 / vsyncPeriod);
+      const n = vsyncDivisor();
+      const eff = fpsLimit && n > 1 ? Math.round(hz / n) : hz;
+      text = `显示器约 ${hz} Hz · 3D 实际 ${eff} FPS` + (n > 1 ? '（按刷新率整除，帧间隔均匀）' : '');
+    }
+    if (text !== lastFrameEffective) {
+      lastFrameEffective = text;
+      frameEffectiveEl.textContent = text;
+    }
+  }
+
+  function sampleVsync(now) {
+    const gap = now - lastVsync;
+    const hadPrev = lastVsync > 0;
+    lastVsync = now;
+    if (!hadPrev || !(gap > 2 && gap < 40)) return;
+    vsyncSamples.push(gap);
+    if (vsyncSamples.length > 120) vsyncSamples.shift();
+    if (vsyncSamples.length >= 20 && (++sampleTick % 30 === 0 || !vsyncPeriod)) {
+      const s = vsyncSamples.slice().sort((a, b) => a - b);
+      // Use the median gap so both symmetric timestamp jitter and occasional dropped frames are tolerated.
+      vsyncPeriod = s[Math.floor(s.length * 0.5)];
+      updateFrameEffective();
+    }
+  }
 
   function renderFrame(now) {
     const elapsed = clamp((now - last) / 1000, 0, 0.1);
@@ -1774,6 +1817,16 @@
   function onFrame(now) {
     animationRequest = timerRequest = null;
     if (document.hidden) return;
+    if (syncToDisplay && !focused) {
+      sampleVsync(now);
+      const n = vsyncDivisor();
+      if (n === 1 || !lastRendered || now - lastRendered >= (n - 0.5) * vsyncPeriod) {
+        lastRendered = now;
+        renderFrame(now);
+      }
+      scheduleFrame();
+      return;
+    }
     // An enlarged stream plays on its own clock; keep only the room and voice updates.
     const rate = focused ? 30 : fpsLimit;
     const interval = rate ? 1000 / rate : 0;
@@ -1795,6 +1848,8 @@
     animationRequest = timerRequest = null;
     last = performance.now();
     nextFrame = 0;
+    lastVsync = 0;
+    lastRendered = 0;
     resetFpsCounter();
     scheduleFrame();
   }
@@ -1804,6 +1859,7 @@
     if (syncToDisplay === vsync && fpsLimit === frameLimit) return;
     syncToDisplay = vsync;
     fpsLimit = frameLimit;
+    updateFrameEffective();
     restartFrameLoop();
   }
   window.cinemaSettings.subscribe(applyFrameSettings);

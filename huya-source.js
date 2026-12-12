@@ -63,6 +63,7 @@
   }
   function openBiliRoom(roomCid = '1883358196', title = 'B站 CS-advent') {
     const origin = 'https://www.bilibili.com';
+    let requestedHD = false;
     const frame = document.createElement('iframe');
     frame.title = title;
     frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
@@ -86,6 +87,10 @@
       let op;
       try { op = JSON.parse(e.data.slice('playerOperation-'.length)); } catch { return; }
       if (op.type === 'playing') {
+        if (!requestedHD) {
+          requestedHD = true;
+          command('switchQuality', '10000');
+        }
         configure();
         status.textContent = '';
         announce(title,'直播间原声 · 弹幕');

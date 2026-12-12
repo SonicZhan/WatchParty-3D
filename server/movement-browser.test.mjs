@@ -94,7 +94,7 @@ test('browser cinema movement keyboard and pointer input', {timeout:90000},async
     document.querySelector('#settings-vsync').checked,
     document.querySelector('#settings-frame-limit').value,
   ]);
-  assert.deepEqual(await frameControls(),[true,'144']);
+  assert.deepEqual(await frameControls(),[true,'0'],'fresh profiles follow the display refresh rate');
   const key=async(code,key,down,modifiers=0)=>call('Input.dispatchKeyEvent',{type:down?'rawKeyDown':'keyUp',code,key,modifiers});
   const step=n=>run(n=>probe.step(n),[n]);
   const seat=await step(1);
@@ -249,13 +249,13 @@ test('browser cinema movement keyboard and pointer input', {timeout:90000},async
     }
     assert.fail('reloaded game did not initialize');
   }
-  await run(()=>localStorage.setItem('guansai.settings.v1',JSON.stringify({version:3,keys:{forward:'ShiftLeft'}})));
+  await run(()=>localStorage.setItem('guansai.settings.v1',JSON.stringify({version:3,frameLimit:144,keys:{forward:'ShiftLeft'}})));
   await reloadGame();
   assert.equal(await run(()=>cinemaSettings.key('forward')),'ShiftLeft');
   assert.equal(await run(()=>cinemaSettings.key('sprint')),'ShiftRight');
-  assert.deepEqual(await frameControls(),[true,'144']);
+  assert.deepEqual(await frameControls(),[true,'0'],'migrate the pre-v6 default of 144');
   await run(()=>document.querySelector('#settings-vsync').click());
-  for (const fps of [60, 0]) {
+  for (const fps of [144, 60, 0]) {
     await run(value=>{
       const limit=document.querySelector('#settings-frame-limit');
       limit.value=String(value);

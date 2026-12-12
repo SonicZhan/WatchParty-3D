@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {isolatedRoomEnv} from './fixtures/local-room.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {mkdtemp,rm,realpath} from 'node:fs/promises';
@@ -17,9 +18,9 @@ test('two viewers share synthetic moving score text at the measured egress budge
   const free=net.createServer().listen(0,'127.0.0.1');await once(free,'listening');
   const port=free.address().port;await new Promise(r=>free.close(r));
   const origin='http://127.0.0.1:'+port;
-  const srv=spawn(process.execPath,[fileURLToPath(new URL('./room.mjs',import.meta.url))],{env:{...process.env,
+  const srv=spawn(process.execPath,[fileURLToPath(new URL('./room.mjs',import.meta.url))],{env:isolatedRoomEnv({
     ROOM_PORT:String(port),ROOM_DATA_DIR:path.join(dir,'room'),ROOM_ID:'87654321',ROOM_PASSWORD:'synthetic-quality-only',
-    ROOM_PUBLIC_URL:'',ROOM_TURN_URLS:''},windowsHide:true});
+  }),windowsHide:true});
   const browser=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking',
     '--disable-renderer-backgrounding','--disable-background-timer-throttling','--disable-backgrounding-occluded-windows',
     '--autoplay-policy=no-user-gesture-required','--remote-debugging-pipe','--user-data-dir='+path.join(dir,'edge'),'about:blank'],

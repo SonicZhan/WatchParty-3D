@@ -64,7 +64,7 @@ Built with vanilla **Three.js, JavaScript, and Node.js (`ws`)** with **zero fron
 - **156 席暗光红丝绒巨幕影厅 / 156-Seat Velvet Auditorium**：浅弧 16:9 巨幕、三区动态银幕溢光、舞台地板实时银幕反射着色器、放映机体积光束、空气灰尘粒子与零依赖 WebGL2 MSAA + Bloom 后处理。
 - **持票选座与多人同步 / Ticketed Seating & Multiplayer Sync**：房内随机出票与抢座裁定、角色移动/跳跃/蹲姿/欢呼/口型动作及穿戴装备全房同步。
 - **多路直播与独立房管 / Live Streams & Room Admin Controls**：内置多直播频道并支持**自定义直播源**（B 站直播间、虎牙直播间、HLS `.m3u8`、FLV 或 HTTPS `iframe` 嵌入），房主可通过密码解锁后台，在线**切台、踢出/全房禁麦成员、发布顶部公告、调整房间人数上限（1–50 人，需注意多人语音带宽）与修改房间密码**，同时支持放大观赛模式（`G`）。所有代码开源透明，支持按需私有化部署与二次开发。
-- **手机 / 触屏端适配与持续集成 / Touch Controls & CI**：在触屏设备上自动显示**使用道具**与**标点**虚拟按键，与桌面端键鼠操控保持一致；GitHub Actions 持续集成（`.github/workflows/ci.yml`）会在每次推送时自动执行语法检查与 25 组核心单元/服务端回归测试。
+- **手机 / 触屏端适配与持续集成 / Touch Controls & CI**：在触屏设备上自动显示**使用道具**与**标点**虚拟按键，与桌面端键鼠操控保持一致。GitHub Actions 会对主分支推送和拉取请求执行语法检查及核心单元与服务端回归测试。
 - **趣味观赛道具 / Interactive Spectator Props**：
   - **应援灯牌 & 自定义画板**：举牌时本地动态点光源实时照亮本人与邻座；
   - **手电筒（左键开关）**：真实 `SpotLight` + 体积光锥，全房可见光束与照亮区域；
@@ -110,6 +110,9 @@ curl -fsSL https://raw.githubusercontent.com/SonicZhan/WatchParty-3D/main/instal
 ```bash
 # Docker Compose（默认启用 /setup 网页向导，也可提前复制 .env.example 为 .env）
 docker compose up -d
+
+# 需要对齐解说时，从当前源码构建主服务和可选工作进程
+docker compose --profile commentary up -d --build
 ```
 
 或使用 **Node.js >= 22** 直接源码运行（零构建步骤）：
@@ -134,9 +137,11 @@ node server/cli.mjs help
 
 ```bash
 npm test --prefix server
+npm run test:ingress --prefix server
+npm run test:browser --prefix server
 ```
 
-> 共包含 25 组非浏览器单元与服务端集成测试（与 `.github/workflows/ci.yml` 保持一致）。
+CI 与发布流程共用 [server/package.json](server/package.json) 的 `test` 清单。CI 还会运行本地 TLS 入口测试并检查可选解说镜像。入口测试需要 Python 与 OpenSSL，浏览器回归需要 Edge 或 Chromium、Playwright 和 FFmpeg。详见[测试依赖](server/README.md#测试)和[本机多人负载基准](server/README.md#本机多人负载基准)。
 
 ---
 
